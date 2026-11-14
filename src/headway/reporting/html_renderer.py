@@ -210,6 +210,10 @@ class HtmlReportRenderer:
         if rs_fig_keys:
             html_parts.append("<div class='summary-box rolling-stock-charts'>")
             html_parts.append("<h3 class='box-title'>Rolling Stock Characteristics — Performance Curves</h3>")
+            if document.rolling_stock_curves_caption:  # v1.15.3: effective-PF caption
+                html_parts.append(
+                    "<div class='summary-footnote rs-curves-caption' style='font-size: 0.9em; color: #4A5568; "
+                    f"margin: 0 0 8px 0;'>{html.escape(document.rolling_stock_curves_caption)}</div>")
             html_parts.append("<div class='two-col-grid'>")
             for k in rs_fig_keys:
                 html_parts.extend(_figure_html(k, wrapper_class="figure-wrapper rs-chart"))

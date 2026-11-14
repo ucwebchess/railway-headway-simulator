@@ -52,6 +52,7 @@ from headway.reporting.charts_rolling_stock import (
     create_davis_resistance_figure,
     create_tractive_effort_figure,
     primary_train_type,
+    rolling_stock_curves_caption,
 )
 from headway.reporting.charts_stochastic import (
     create_confidence_interval_figure,
@@ -462,10 +463,15 @@ class ReportAssembler:
 
         # v1.14.5 Task 11: rolling-stock characteristic charts (Executive Summary, under the
         # Rolling Stock Characteristics table), from the same project as that summary table.
+        # v1.15.3: drawn at the simulated (effective) Operational Performance Factor.
         _tt = primary_train_type({**(package.metadata or {}), "project": proj}) if proj else None
+        rs_curves_caption: Optional[str] = None
         if _tt is not None:
-            figures_data["fig_tractive_effort"] = create_tractive_effort_figure(_tt)
-            figures_data["fig_davis_resistance"] = create_davis_resistance_figure(_tt)
+            _pf_raw = (package.metadata or {}).get("performance_factor", 1.0)
+            eff_pf = 1.0 if _pf_raw is None else float(_pf_raw)
+            figures_data["fig_tractive_effort"] = create_tractive_effort_figure(_tt, performance_factor=eff_pf)
+            figures_data["fig_davis_resistance"] = create_davis_resistance_figure(_tt, performance_factor=eff_pf)
+            rs_curves_caption = rolling_stock_curves_caption(eff_pf)
 
         # 7. Assemble Sections
         sections: Dict[ReportSectionId, ReportSection] = {}
@@ -607,6 +613,7 @@ class ReportAssembler:
             sections=sections,
             figures_data=figures_data,
             recommendations=recs,
+            rolling_stock_curves_caption=rs_curves_caption,
             audit_events=[
                 {
                     "timestamp": datetime.now(timezone.utc).isoformat(),

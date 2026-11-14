@@ -5,7 +5,7 @@ This module provides the single authoritative source of truth for the applicatio
 
 from typing import Any, Dict, Tuple
 
-__version__: str = "1.15.2"
+__version__: str = "1.15.3"
 
 # v1.15.2: derived from __version__ (single source of truth); variable length, e.g. (1, 15, 0, 1).
 VERSION_INFO: Tuple[int, ...] = tuple(int(p) for p in __version__.split("."))
