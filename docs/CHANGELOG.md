@@ -34,6 +34,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.15.3] — 2026-11-14
+
+Dynamic Performance Factor for the rolling-stock curves. Patch release (reporting correction): the Executive Summary performance curves showed the nominal 100 % rating (e.g. 320 kN) and ignored the Operational Performance Factor the simulation applies.
+
+### Physics engine changes
+- None. `multi_train_engine.py`, `integrator.py`, `traction.py` and `braking.py` are unchanged, and simulation results are unchanged. The charts now show what `traction.py` already computes: the whole raw curve `min(F_max, P/v)` (or the tabulated curve) × PF.
+
+### Fixed
+- **Tractive Effort Curve at the effective PF** (`create_tractive_effort_figure(train_type, performance_factor=1.0)`):
+  - The main trace is F(v)·PF.
+  - A faint dotted line marks the nominal F_max ("100% rated"), and a dotted line marks F_max·PF. At PF 100 % only the nominal line is drawn.
+  - The y-range stays at nominal F_max·1.15, so charts at different PFs are comparable.
+  - v_transition = P/F_max does not change.
+  - Title: "Tractive Effort Curve — {id} (Effective at {PF}% PF)".
+  - New meta keys: `performance_factor`, `f_max_eff_kn`, `braking`. `f_max_kn` stays nominal.
+- **Davis Resistance Decomposition at the effective PF** (`create_davis_resistance_figure(train_type, performance_factor=1.0)`):
+  - The A, B·v, C·v² and total R(v) traces do not depend on PF.
+  - A new faint dashed trace "Available Tractive Effort F(v)·PF" uses the same curve as the Tractive Effort chart.
+  - Where it crosses R(v) inside 0..v_max, the balancing speed is marked and recorded in `meta["balancing_speed_kmh"]` (`None` otherwise).
+  - The y-range is fixed and does not depend on PF: max(1.25·peak R, 1.15·nominal F(v_max)).
+  - Title: "Davis Resistance Decomposition — {id} (at {PF}% PF)".
+- `ReportAssembler` passes `package.metadata["performance_factor"]` (default 1.0) to both builders.
+
+### Added
+- `ReportDocument.rolling_stock_curves_caption` (also in `to_dict()`), rendered under "Rolling Stock Characteristics — Performance Curves" in HTML and PDF: "The performance curves below reflect the effective traction and service-braking capabilities at the simulated Operational Performance Factor of {PF}%; emergency braking is unscaled (100%)."
+- `charts_rolling_stock`: `nominal_tractive_curve_kn`, `available_tractive_effort_kn`, `balancing_speed_kmh`, `rolling_stock_curves_caption`, and the constants `AVAILABLE_TE_TRACE_NAME`, `BALANCING_TRACE_NAME`, `BRAKING_NOT_PLOTTED`. Neither chart has a braking element; `meta["braking"] == "not plotted"`.
+- `tests/integration/test_v1153_rolling_stock_curves.py`: 4 tests, run end to end on example 07 at PF 0.80 and on analysis `AN_HSR_HSR_UP_95` (PF 0.95), FORWARD and REVERSE:
+  - `test_tractive_curve_scales_with_pf`
+  - `test_davis_curve_is_invariant`
+  - `test_narrative_includes_pf`
+  - `test_emergency_braking_not_scaled`
+
+### Changed
+- `tests/integration/test_v1145_report_graphics.py`:
+  - The chart titles now include the PF suffix (07 default PF = 100 %).
+  - The Davis trace assertions cover the first four traces, followed by the F(v)·PF trace.
+  - No tolerance changed.
+- Version 1.15.3.
+- CI: `timeout-minutes` 20 → 30 in `.github/workflows/python-tests.yml`, landed on `main` separately (ac3068d) before this release. The suite had reached 18.7–19.8 min on CI.
+
+---
+
 ## [1.15.2] — 2026-11-13
 
 Test infrastructure and documentation polish. Patch release: reporting and test hygiene only.

@@ -25,7 +25,7 @@ from headway.reporting.charts_alignment import (
     ChartAlignmentFrameError,
     create_service_alignment_figure,
 )
-from headway.reporting.charts_rolling_stock import DAVIS_TRACE_NAMES, TRACTIVE_TRACE_NAME
+from headway.reporting.charts_rolling_stock import AVAILABLE_TE_TRACE_NAME, DAVIS_TRACE_NAMES, TRACTIVE_TRACE_NAME
 from headway.reporting.excel_export import ExcelReportExporter
 from headway.reporting.html_renderer import HtmlReportRenderer
 from headway.reporting.html_widgets import CSV_BUTTON_STYLE
@@ -306,7 +306,8 @@ def test_tractive_effort_curve_rendered(hsr, hsr_html):
     tt = _hsr_tt(hsr)
     assert (tt.power_w, tt.max_tractive_effort_n) == (HSR_POWER_W, HSR_F_MAX_N)
     assert [t.name for t in fig.data] == [TRACTIVE_TRACE_NAME]
-    assert fig.layout.title.text == "<b>Tractive Effort Curve — TRN_HSR</b>"
+    # v1.15.3: title carries the effective PF (07 default analysis AN_HSR_HSR_UP -> PF 1.0).
+    assert fig.layout.title.text == "<b>Tractive Effort Curve — TRN_HSR (Effective at 100% PF)</b>"
     assert fig.layout.xaxis.range == (0.0, pytest.approx(tt.max_speed_ms * 3.6))
     assert "km/h" in fig.layout.xaxis.title.text and "kN" in fig.layout.yaxis.title.text
     hline = [s for s in fig.layout.shapes if s.y0 == s.y1]
@@ -341,10 +342,13 @@ def test_tractive_effort_constant_power_above_transition(hsr):
 
 def test_davis_resistance_decomposition_rendered(hsr):
     fig = _davis(hsr)
-    assert tuple(t.name for t in fig.data) == DAVIS_TRACE_NAMES == (
+    # v1.15.3: the four Davis traces are unchanged; a faint F(v)*PF trace follows them (no
+    # balancing marker at PF 1.0 for 07 HSR: F(320 km/h) = 99 kN > R = 59.5 kN).
+    assert tuple(t.name for t in fig.data[:4]) == DAVIS_TRACE_NAMES == (
         "A (rolling)", "B·v (mechanical)", "C·v² (aerodynamic)", "Total R(v)")
-    assert [t.line.dash for t in fig.data] == ["dot", "dash", "dashdot", "solid"]
-    assert fig.layout.title.text == "<b>Davis Resistance Decomposition — TRN_HSR</b>"
+    assert [t.line.dash for t in fig.data[:4]] == ["dot", "dash", "dashdot", "solid"]
+    assert [t.name for t in fig.data[4:]] == [AVAILABLE_TE_TRACE_NAME]
+    assert fig.layout.title.text == "<b>Davis Resistance Decomposition — TRN_HSR (at 100% PF)</b>"
     assert "kN" in fig.layout.yaxis.title.text
     assert _davis(hsr, REV).to_json() == fig.to_json()
 
@@ -366,7 +370,7 @@ def test_davis_resistance_at_max_speed(hsr):
 
 def test_davis_components_sum_to_total(hsr):
     tt = _hsr_tt(hsr)
-    a, b, c, total = _davis(hsr).data
+    a, b, c, total = _davis(hsr).data[:4]  # v1.15.3: F(v)*PF trace follows the four Davis traces
     idx = [round(i * (len(total.x) - 1) / 9) for i in range(10)]
     assert len(set(idx)) == 10
     for i in idx:

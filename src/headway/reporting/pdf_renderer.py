@@ -183,6 +183,9 @@ class PdfReportRenderer:
                 half = cls.CONTENT_WIDTH / 2.0 - 6
                 cells = [_figure_image(k, half, half / 2.0, 1000, 500) for k in rs_keys]
                 story.append(Paragraph("<b>Rolling Stock Characteristics — Performance Curves</b>", styles["TableCellBold"]))
+                if document.rolling_stock_curves_caption:  # v1.15.3: effective-PF caption
+                    story.append(Spacer(1, 2))
+                    story.append(Paragraph(xml_escape(document.rolling_stock_curves_caption), styles["MutedText"]))
                 story.append(Spacer(1, 4))
                 story.append(Table([cells], colWidths=[half + 6] * len(cells)))
                 story.append(Spacer(1, 12))

@@ -450,6 +450,8 @@ class ReportDocument:
     figures_data: Dict[str, Any] = field(default_factory=dict)  # Plotly figures or static paths
     recommendations: List[Recommendation] = field(default_factory=list)
     audit_events: List[Dict[str, Any]] = field(default_factory=list)
+    # v1.15.3: caption under "Rolling Stock Characteristics — Performance Curves" (effective PF).
+    rolling_stock_curves_caption: Optional[str] = None
 
     @property
     def running_direction(self) -> RunningDirection:
@@ -500,4 +502,5 @@ class ReportDocument:
             },
             "recommendations": [r.to_dict() for r in self.recommendations],
             "audit_events": self.audit_events,
+            "rolling_stock_curves_caption": self.rolling_stock_curves_caption,
         }
