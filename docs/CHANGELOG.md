@@ -34,6 +34,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.15.4] — 2026-11-15
+
+TVS enforcement in the simulation pipeline. Minor release (safety-critical fix): the v1.15.4 audit found that the single-train rule for Tunnel Ventilation Sections was never enforced in the simulation. The engine's TVS entry gate existed, but `SimulationRunner` never registered the sections with the coordinator's `TVSController`, so TVS was a reporting-only post-processing step.
+
+### Fixed
+- **TVS registered in both simulation passes** (`SimulationRunner._register_tvs_sections`, called from `_run_multitrain_simulation` after block registration):
+  - Pass 1 (single-train run) and Pass 2 (leader + follower) both register `infra.tvs_sections`, honouring each section's `max_train_occupancy`.
+  - Shared resource groups are registered with their TVS members only.
+  - The follower is held at the TVS holding point until the leader's rear has cleared the TVS and the release delay has elapsed. The Technical Headway therefore includes TVS occupation.
+- **TVS geometry in the usage records.** TVS_SECTION blocking intervals now carry route-frame and alignment chainage: min/max of the constituent link intervals, in both running directions. This removes the `ERR_SEC05_GEOMETRY_MISSING` path for TVS rows.
+- **TVS interval timing.** TVS intervals have no setup or sighting extension. They end at rear clearance + the TVS `RELEASE_DELAY_S`. `signalling_timing.tvs_release_delay_s` discloses the delay per TVS.
+- The TVS calculation in `report_assembly.py` is unchanged.
+
+### Physics engine changes
+- **`MultiTrainSimulator._find_downstream_eoa`: braking-distance TVS lookahead.** The fixed 500 m request window is replaced, per TVS, by:
+  - `lookahead = max(500, v²/(2·b_service) + 20 + v·(auth_processing_delay_s + 2·dt) + 200)` m;
+  - constants `TVS_LOOKAHEAD_MIN_M = 500`, `TVS_HOLDING_OFFSET_M = 20` (the existing holding point 20 m before the TVS entry) and `TVS_LOOKAHEAD_MARGIN_M = 200`.
+  - A free TVS is therefore authorized before the train would have to brake. A train that is held brakes on the service curve. Previously, any approach faster than about 100 km/h hit the protective ATP clamp: an instant speed drop of up to 169.6 m/s² at 300 km/h in the audit stress test.
+- **`_step_train`:** a TVS holding point (EOA cause `"TVS"`) is treated like a station stop.
+  - It gets the one-step braking anticipation.
+  - It uses the modulated stop controller, so a held train stops smoothly at the holding point.
+- No other engine changes. Unheld trains are not affected: example 07 with 14 in-memory TVS has a leader trajectory byte-identical to v1.15.3.
+
+### Changed (results)
+- **04_tunnel_tvs Technical Headway: 121.0 s FWD / 118.0 s REV → 140.0 s FWD (TVS_02) / 140.0 s REV (TVS_01).**
+- **Synthetic u8000-like layout** (06 without first-link blocks; `test_v1150`): 57.0 s → 75.0 s FWD / 77.0 s REV (TVS_01).
+- Unchanged: 05_comprehensive_line (192 / 271 s; its 4 s TVS releases do not govern), 06_multilink_blocks (160 / 158 s, BLK_03), 07 with 14 TVS (251 s), and all examples without TVS (01, 02, 03, 07).
+- `blocking_intervals` and the stairway chart now include the TVS_SECTION intervals.
+
+### Tests
+- New `tests/integration/test_v1154_tvs_enforcement.py` (10 tests, FWD and REV):
+  - TVS registered in Pass 1 and Pass 2.
+  - Follower held: with a forced dispatch gap of 100 s on 04, follower front entry ≥ leader rear exit + release delay, for the shipped 20 s and an in-memory 60 s delay. A control run without registration violates the rule.
+  - TVS intervals carry geometry and the release delay.
+  - 300 km/h braking at dt 1.0 and 0.2: hold at the holding point, no instantaneous speed drop, pre-TVS deceleration ≤ the service rate (+5 %) and ≤ the emergency limit, and no overspeed warnings.
+- New `TestV1154TvsGovernedHeadway` in `test_simulation_runner_e2e.py` pins the 04 headway at 140 s and the TVS bottleneck.
+- Updated pins:
+  - 04c headway in `test_v1150_dispatcher_entry_block.py` and `test_v1151_fit_check_wiring.py`;
+  - u8000-like synthetic headway in `test_v1150`.
+- Updated fixtures: the 04_tunnel_tvs FWD/REV `fig_blocking_stairway` entries in `tests/fixtures/v1142_chart_{hashes,structure}.json`, regenerated on the CI stack (follower shift +140 s, TVS intervals drawn).
+- Block-chain checks now filter `resource_category == TRACK_BLOCK`. TVS intervals overlap blocks and are not part of the block chain. Coverage moved as follows:
+  - `TestSignallingParameterReconciliationV1113`: block rows as before; TVS rows are now checked to have setup 0 and release = the TVS delay (15 s).
+  - `TestBidirectionalSymmetry::test_forward_reverse_symmetry`: block order mirror as before, plus a new TVS order-mirror check.
+  - `test_v1112 TestTask4SpeedContinuity`: block boundaries.
+- Known pre-existing behaviour, not TVS-related: at dt 0.2 the final route-end stop snaps 0.98 km/h → 0 in one step. The high-speed test therefore checks deceleration up to the TVS entry.
+
 ## [1.15.3] — 2026-11-14
 
 Dynamic Performance Factor for the rolling-stock curves. Patch release (reporting correction): the Executive Summary performance curves showed the nominal 100 % rating (e.g. 320 kN) and ignored the Operational Performance Factor the simulation applies.

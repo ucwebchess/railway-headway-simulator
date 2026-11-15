@@ -43,6 +43,7 @@ from headway.data.canonical import (
     Platform,
     ResourceInterval,
     ServicePattern,
+    SharedResourceGroup,
     SignallingBlock,
     Station,
     StationStop,
@@ -548,6 +549,8 @@ class SimulationRunner:
             max_duration_s=max_duration_s,
             service_id=service_label,
             entry_gap_sink=entry_gap_records,
+            tvs_sections=list(infra.tvs_sections) if infra and infra.tvs_sections else [],
+            shared_resource_groups=list(infra.shared_resource_groups) if infra and infra.shared_resource_groups else [],
         )
 
         if not traj_leader_p1 or not traj_leader_p1.samples:
@@ -605,6 +608,23 @@ class SimulationRunner:
                 "Origin block could not be determined from route ordering.",
                 error_code="ERR_ORIGIN_BLOCK_UNDETERMINED",
             )
+        # v1.15.4: TVS sections are Pass 1 resources too (TVS_SECTION usage records). Their
+        # route span (run-origin axis, min/max over the TVS link intervals on the simulated
+        # route) feeds the same boundary-speed, front-exit and residual-rear derivations.
+        tvs_route_span: Dict[str, Tuple[float, float]] = {}
+        for tvs in (infra.tvs_sections if infra and infra.tvs_sections else []):
+            s_coords_t: List[float] = []
+            for inv in (tvs.link_intervals or []):
+                if inv.link_id not in route_link_ids:
+                    continue
+                for off in (inv.start_offset_m, inv.end_offset_m):
+                    s_t = simulated_route.physical_to_route_distance(inv.link_id, off)
+                    if s_t is not None:
+                        s_coords_t.append(float(s_t))
+            if s_coords_t:
+                tvs_route_span[tvs.tvs_id] = (min(s_coords_t), max(s_coords_t))
+                route_min_s[tvs.tvs_id] = min(s_coords_t)
+                route_max_s[tvs.tvs_id] = max(s_coords_t)
         # v1.15.0 (#69): the origin block is the dispatcher's entry block (same helper, Pass 1
         # resources, route origin). No block on the first link -> None (no origin block; do not raise).
         entry_selection = select_entry_block(
@@ -726,6 +746,10 @@ class SimulationRunner:
             "approach_time_s": sighting_s + DRIVER_REACTION_TIME_S,
             "origin_block_id": origin_block_id,
             "block_release_delay_s": dict(_block_release_applied),
+            # v1.15.4: TVS release delays applied to TVS_SECTION blocking intervals
+            "tvs_release_delay_s": {
+                tid: float(cfg.release_delay_s) for tid, cfg in coord_p1.tvs_controller.configs.items()
+            },
         }
 
         # Enrich blocking intervals with setup, approach, and release times (DEF-06)
@@ -736,6 +760,21 @@ class SimulationRunner:
             t_setup = route_setup_s
             t_approach = 0.0 if is_origin else (sighting_s + DRIVER_REACTION_TIME_S)
             t_release = _effective_release_s(blk_obj)
+
+            # v1.15.4: TVS_SECTION interval = [TVS entry request, rear clearance + TVS release
+            # delay]. The engine requests TVS entry once the train is within its braking-distance
+            # lookahead of the TVS (MultiTrainSimulator._find_downstream_eoa) and the TVS frees
+            # RELEASE_DELAY_S after rear clearance (TVSController.rear_clear_tvs). The block-signal
+            # setup/sighting/reaction extensions and the interlocking release delay do not apply.
+            # The end is derived from rear clearance (not the release timer), so a release that
+            # falls after the leader-only Pass 1 has ended is still counted.
+            tvs_cfg = coord_p1.tvs_controller.configs.get(iv.resource_id)
+            if tvs_cfg is not None:
+                t_setup = 0.0
+                t_approach = 0.0
+                t_release = 0.0
+                if iv.rear_clearance_time_s is not None:
+                    iv.end_time_s = round(float(iv.rear_clearance_time_s) + float(tvs_cfg.release_delay_s), 6)
 
             decomp = iv.decomposition
             if decomp is not None:
@@ -816,14 +855,30 @@ class SimulationRunner:
             if align_spans_b:
                 block_align_offsets[blk.block_id] = (min(align_spans_b), max(align_spans_b))
 
+        # v1.15.4 / Task 2: TVS_SECTION blocking intervals carry the same geometry as blocks.
+        # A TVS may span several links: its alignment start/end is the min/max of the
+        # alignment chainage of its constituent link intervals (route span: tvs_route_span).
+        tvs_align_offsets: Dict[str, Tuple[float, float]] = {}
+        for tvs in (infra.tvs_sections if infra and infra.tvs_sections else []):
+            align_spans_t = [
+                _align_m(inv.link_id, off)
+                for inv in (tvs.link_intervals or [])
+                if inv.link_id in link_start_m
+                for off in (inv.start_offset_m, inv.end_offset_m)
+            ]
+            if align_spans_t:
+                tvs_align_offsets[tvs.tvs_id] = (min(align_spans_t), max(align_spans_t))
+        resource_route_offsets = {**tvs_route_span, **block_route_offsets}
+        resource_align_offsets = {**tvs_align_offsets, **block_align_offsets}
+
         for bi in blocking_intervals:
             rid = bi.resource_id
-            if rid in block_route_offsets:
-                bi.physical_start_offset_m = block_route_offsets[rid][0]
-                bi.physical_end_offset_m = block_route_offsets[rid][1]
-            if rid in block_align_offsets:
-                bi.alignment_start_m = block_align_offsets[rid][0]
-                bi.alignment_end_m = block_align_offsets[rid][1]
+            if rid in resource_route_offsets:
+                bi.physical_start_offset_m = resource_route_offsets[rid][0]
+                bi.physical_end_offset_m = resource_route_offsets[rid][1]
+            if rid in resource_align_offsets:
+                bi.alignment_start_m = resource_align_offsets[rid][0]
+                bi.alignment_end_m = resource_align_offsets[rid][1]
 
         block_alignment_chainage_km = {
             rid: (round(span[0] / 1000.0, 3), round(span[1] / 1000.0, 3))
@@ -896,6 +951,8 @@ class SimulationRunner:
             max_duration_s=max_duration_s,
             service_id=service_label,
             entry_gap_sink=entry_gap_records,
+            tvs_sections=list(infra.tvs_sections) if infra and infra.tvs_sections else [],
+            shared_resource_groups=list(infra.shared_resource_groups) if infra and infra.shared_resource_groups else [],
         )
 
         if tracker:
@@ -2119,6 +2176,30 @@ class SimulationRunner:
 
         return envelope
 
+    @staticmethod
+    def _register_tvs_sections(
+        coord: SignallingCoordinator,
+        tvs_sections: Optional[List[TVSSection]],
+        shared_resource_groups: Optional[List[SharedResourceGroup]] = None,
+    ) -> None:
+        """v1.15.4: register the infrastructure TVS sections with ``coord.tvs_controller``.
+
+        Equivalent to ``TVSController.load_from_infrastructure`` but honours each section's
+        ``max_train_occupancy``. Shared resource groups are registered restricted to their TVS
+        members (cross-track shared TVS exclusivity); non-TVS group members are not resources of
+        the TVS controller and are left untouched, as before.
+        """
+        if not tvs_sections:
+            return
+        tvs_ids = set()
+        for tvs in tvs_sections:
+            coord.tvs_controller.register_tvs_section(tvs, max_train_occupancy=int(tvs.max_train_occupancy))
+            tvs_ids.add(tvs.tvs_id)
+        for grp in shared_resource_groups or []:
+            members = [rid for rid in grp.resource_ids if rid in tvs_ids]
+            if len(members) >= 2:
+                coord.tvs_controller.register_shared_group(grp.model_copy(update={"resource_ids": members}))
+
     @classmethod
     def _run_multitrain_simulation(
         cls,
@@ -2137,8 +2218,16 @@ class SimulationRunner:
         max_duration_s: float = 7200.0,
         service_id: Optional[str] = None,
         entry_gap_sink: Optional[List[Dict[str, Any]]] = None,
+        tvs_sections: Optional[List[TVSSection]] = None,
+        shared_resource_groups: Optional[List[SharedResourceGroup]] = None,
     ) -> Tuple[TrainTrajectory, Optional[TrainTrajectory], Route, TrainServiceInstance, SignallingCoordinator]:
-        """Execute microscopic multi-train simulation along the given (route) track links with MultiTrainSimulator."""
+        """Execute microscopic multi-train simulation along the given (route) track links with MultiTrainSimulator.
+
+        v1.15.4: ``tvs_sections`` (and the TVS-only part of ``shared_resource_groups``) are
+        registered with the coordinator's TVSController, so the engine's TVS entry gate
+        (``MultiTrainSimulator._find_downstream_eoa``) enforces the single-train rule in both
+        Pass 1 and Pass 2.
+        """
         traversals: List[LinkTraversal] = []
         cum_s = 0.0
 
@@ -2212,6 +2301,10 @@ class SimulationRunner:
         if blocks:
             for blk in blocks:
                 coord.resource_controller.register_signalling_block(blk)
+        # v1.15.4: TVS single-train enforcement. Each TVS section becomes a TVS_SECTION
+        # resource (capacity = MAX_TRAIN_OCCUPANCY, release delay = RELEASE_DELAY_S); the
+        # engine holds a train at the TVS entry holding point until its entry is authorized.
+        cls._register_tvs_sections(coord, tvs_sections, shared_resource_groups)
 
         sim = MultiTrainSimulator(
             coordinator=coord,

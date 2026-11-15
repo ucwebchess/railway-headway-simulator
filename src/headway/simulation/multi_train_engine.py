@@ -66,6 +66,20 @@ from headway.simulation.tvs_queue import TVSQueueTracker
 ARRIVAL_SPEED_TOL_MS = 0.5 / 3.6  # 0.5 km/h
 ARRIVAL_POSITION_TOL_M = 1.0  # berthing tolerance around stop/EOA marker [m]
 
+# v1.15.4: TVS entry gate lookahead. A train requests TVS entry (and, while unauthorized, has
+# its EOA clamped at the TVS holding point) once the TVS entry lies within
+#     lookahead = max(TVS_LOOKAHEAD_MIN_M, v^2 / (2 * b_service) + margin)
+#     margin    = TVS_HOLDING_OFFSET_M + v * (auth_processing_delay_s + 2 * dt) + TVS_LOOKAHEAD_MARGIN_M
+# i.e. the service braking distance to the holding point, plus the distance run while the
+# authorization is processed and during two integration steps (window-entry latency and the
+# one-step braking anticipation), plus a fixed buffer. A train whose TVS is free is therefore
+# authorized before it would have to brake, and a train that is held starts braking on the
+# service curve. The former fixed 500 m window forced the protective ATP clamp (instant speed
+# drop) for any approach faster than ~100 km/h.
+TVS_LOOKAHEAD_MIN_M = 500.0
+TVS_LOOKAHEAD_MARGIN_M = 200.0
+TVS_HOLDING_OFFSET_M = 20.0
+
 if TYPE_CHECKING:
     from headway.signalling.coordinator import SignallingCoordinator
 
@@ -293,8 +307,19 @@ class MultiTrainSimulator:
 
         # 3. TVS Sections Constraint (P09-TVS-002 & 003)
         tvs_configs = getattr(self.coordinator.tvs_controller, "configs", {})
+        # v1.15.4: braking-distance lookahead (same service braking rate as _step_train)
+        b_service_tvs = max(0.1, train.params.max_service_deceleration_ms2 * train.performance_factor)
+        v_now = max(0.0, float(train.current_speed_ms))
+        tvs_braking_m = (v_now * v_now) / (2.0 * b_service_tvs)
         for tvs_id, cfg in tvs_configs.items():
             tvs_sec = cfg.tvs
+            tvs_lookahead_m = max(
+                TVS_LOOKAHEAD_MIN_M,
+                tvs_braking_m
+                + TVS_HOLDING_OFFSET_M
+                + v_now * (float(cfg.auth_processing_delay_s) + 2.0 * self.dt_s)
+                + TVS_LOOKAHEAD_MARGIN_M,
+            )
             # Check if TVS intersects train route (handling both FORWARD and REVERSE entry points)
             for interval in tvs_sec.link_intervals:
                 try:
@@ -312,8 +337,8 @@ class MultiTrainSimulator:
 
                 if tvs_route_pos is not None and tvs_route_pos > curr_pos:
                     # TVS entry holding point is 20m before boundary
-                    holding_pt = max(0.0, tvs_route_pos - 20.0)
-                    if tvs_route_pos - curr_pos < 500.0:
+                    holding_pt = max(0.0, tvs_route_pos - TVS_HOLDING_OFFSET_M)
+                    if tvs_route_pos - curr_pos < tvs_lookahead_m:
                         # Near TVS: request entry authorization when available
                         t_st = self.coordinator.tvs_controller.train_states.get((train.train_id, tvs_id))
                         needs_request = t_st is None or t_st.auth_state in (
@@ -591,11 +616,12 @@ class MultiTrainSimulator:
             elif train.dynamic_mode == DynamicMode.SUPERVISED_BRAKING:
                 # Safety-critical supervised braking uses full unscaled capability
                 target_dec = train.params.max_service_deceleration_ms2
-            elif curr_v >= v_brake_limit - (0.05 + (b_service * dt if cause == "STATION_STOP" else 0.0)):
+            elif curr_v >= v_brake_limit - (0.05 + (b_service * dt if cause in ("STATION_STOP", "TVS") else 0.0)):
                 # Braking needed for downstream target (EOA or downstream speed drop).
                 # v1.11.0 / DEF-18: station stops engage one full step EARLIER
                 # (anticipation margin b_service*dt) so the train is never above the
                 # braking curve when the modulated stop controller takes over.
+                # v1.15.4: a TVS holding point is a planned stop target too (same anticipation).
                 train.dynamic_mode = DynamicMode.SERVICE_BRAKING
                 train.operational_state = OperationalState.RUNNING
                 target_dec = train.params.max_service_deceleration_ms2 * train.performance_factor
@@ -633,7 +659,10 @@ class MultiTrainSimulator:
             stop_window_m = (
                 curr_v * dt * 2.0 + (curr_v * curr_v) / (2.0 * b_used) * 1.10 + 5.0
             )
-            is_stop_eoa = cause == "STATION_STOP" or (cause is None and eoa_m >= route_len - 0.01)
+            # v1.15.4: TVS holding points use the same modulated stop controller as station stops,
+            # so a train held at a TVS entry brakes smoothly to standstill at the holding point
+            # instead of crossing it and triggering the protective ATP clamp (instant speed drop).
+            is_stop_eoa = cause in ("STATION_STOP", "TVS") or (cause is None and eoa_m >= route_len - 0.01)
             stop_control = (
                 is_stop_eoa
                 and curr_v > 0.0
