@@ -21,6 +21,7 @@ from headway.reporting.report_assembly import ReportAssembler
 from headway.reporting.report_models import ReportSectionId
 from headway.reporting.result_models import StationStopRecord
 from headway.signalling.block_geometry_validation import BlockGeometryValidationError
+from headway.signalling.resource_types import ResourceCategory
 from headway.ui.file_manager import FileManager
 from headway.ui.simulation_runner import (
     HeadwayInfeasibleError,
@@ -892,8 +893,17 @@ def _run_both_directions(project_factory):
 EXPECTED_DIRECTION_FORBIDDEN = {"02_double_track": RunningDirection.REVERSE}
 
 
-def _route_ordered(pkg):
-    return sorted(pkg.blocking_intervals, key=lambda i: (i.physical_start_offset_m, i.physical_end_offset_m))
+def _route_ordered(pkg, category=ResourceCategory.TRACK_BLOCK):
+    """Blocking intervals of one resource category in route order.
+
+    v1.15.4: pkg.blocking_intervals also holds TVS_SECTION intervals, which overlap the track
+    blocks; the block-chain checks (order mirror, boundary-speed continuity) run on the blocks,
+    and the TVS intervals get their own order-mirror check.
+    """
+    return sorted(
+        (i for i in pkg.blocking_intervals if i.resource_category == category),
+        key=lambda i: (i.physical_start_offset_m, i.physical_end_offset_m),
+    )
 
 
 def _speed_discontinuities(pkg, tol_kmh=0.1):
@@ -965,6 +975,11 @@ class TestBidirectionalSymmetry:
         assert ids_r == list(reversed(ids_f))
         assert _speed_discontinuities(pkg_f) == []
         assert _speed_discontinuities(pkg_r) == []
+        # v1.15.4: TVS_SECTION intervals mirror too (same set, reversed route order)
+        tvs_f = [i.resource_id for i in _route_ordered(pkg_f, ResourceCategory.TVS_SECTION)]
+        tvs_r = [i.resource_id for i in _route_ordered(pkg_r, ResourceCategory.TVS_SECTION)]
+        assert tvs_r == list(reversed(tvs_f))
+        assert len(ids_f) + len(tvs_f) == len(pkg_f.blocking_intervals)
 
 
 class TestCleanExampleErrorPaths:
@@ -1060,3 +1075,31 @@ class TestCleanExampleErrorPaths:
         with pytest.raises(HeadwayInfeasibleError) as exc_info:
             SimulationRunner.run_simulation_pipeline(project=clean_project, running_direction=RunningDirection.FORWARD)
         assert "ERR_HEADWAY_INFEASIBLE" in str(exc_info.value)
+
+
+class TestV1154TvsGovernedHeadway:
+    """v1.15.4: the TVS sections of 04_tunnel_tvs are enforced in the simulation (Pass 1 and
+    Pass 2), so the TVS single-train rule now governs its Technical Headway.
+
+    Block-only Technical Headway before v1.15.4: 121.0 s FORWARD / 118.0 s REVERSE. With the
+    TVS registered, the controlling interval is the TVS_SECTION entered second in the running
+    direction: [entry request at the braking-distance lookahead, rear clearance + 20 s release
+    delay] = 140.0 s in both directions (symmetric 2 x 2.2 km tunnel).
+    """
+
+    @pytest.mark.parametrize(
+        "direction, bottleneck",
+        [(RunningDirection.FORWARD, "TVS_02"), (RunningDirection.REVERSE, "TVS_01")],
+        ids=["FORWARD", "REVERSE"],
+    )
+    def test_04_tvs_governs_technical_headway(self, direction, bottleneck):
+        project, report, _ = load_corrected_variant("04_tunnel_tvs")
+        assert report.is_simulation_ready
+        pkg, doc = SimulationRunner.run_simulation_pipeline(project=project, running_direction=direction)
+        assert pkg.metadata["technical_minimum_headway_s"] == pytest.approx(140.0)
+        assert pkg.metadata["controlling_bottleneck_id"] == bottleneck
+        assert doc.executive_kpis.technical_headway_s == pytest.approx(140.0)
+        assert doc.executive_kpis.controlling_bottleneck_id == bottleneck
+        # Previous block-only headway is superseded (TVS release delay now part of the headway)
+        assert pkg.metadata["technical_minimum_headway_s"] > {RunningDirection.FORWARD: 121.0,
+                                                              RunningDirection.REVERSE: 118.0}[direction]

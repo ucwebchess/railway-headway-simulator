@@ -1607,7 +1607,13 @@ class TestSignallingParameterReconciliationV1113:
         assert summary.driver_reaction_time_s == 4.0
 
         origin = pkg.metadata["signalling_timing"]["origin_block_id"]
-        non_origin = [iv for iv in pkg.metadata["blocking_intervals"] if iv.resource_id != origin]
+        # v1.15.4: blocking intervals now also include the TVS_SECTION intervals (06 has TVS_01).
+        # The signalling timing parameters apply to the track blocks; TVS rows carry the TVS
+        # timing (no setup/sighting extension, release = the TVS RELEASE_DELAY_S), checked below.
+        block_ids = set(pkg.metadata["signalling_timing"]["block_release_delay_s"])
+        tvs_release = pkg.metadata["signalling_timing"]["tvs_release_delay_s"]
+        assert tvs_release == {"TVS_01": 15.0}
+        non_origin = [iv for iv in pkg.metadata["blocking_intervals"] if iv.resource_id != origin and iv.resource_id in block_ids]
         assert non_origin, "need at least one non-origin block"
         for iv in non_origin:
             decomposition = iv.decomposition
@@ -1615,13 +1621,24 @@ class TestSignallingParameterReconciliationV1113:
             assert decomposition.release_time_s == summary.resource_release_delay_s
             assert decomposition.approach_time_s == summary.sighting_time_s + 4.0
             assert decomposition.approach_time_s == summary.approach_time_s
+        tvs_ivs = [iv for iv in pkg.metadata["blocking_intervals"] if iv.resource_id in tvs_release]
+        assert [iv.resource_id for iv in tvs_ivs] == ["TVS_01"]
+        assert tvs_ivs[0].decomposition.setup_time_s == 0.0
+        assert tvs_ivs[0].decomposition.release_time_s == 15.0
+        # every interval is the origin block, a non-origin block or a TVS (nothing unclassified)
+        assert {iv.resource_id for iv in pkg.metadata["blocking_intervals"]} == (
+            {iv.resource_id for iv in non_origin} | {"TVS_01", origin}
+        )
 
         # The rendered Section 10 table carries the same numbers.
         tbl = doc.sections[ReportSectionId.DETAILED_RESOURCE_TIMING].tables[0]
-        rows = tbl.raw_dataframe[tbl.raw_dataframe["Resource ID"] != origin]
+        df = tbl.raw_dataframe
+        rows = df[(df["Resource ID"] != origin) & df["Resource ID"].isin(block_ids)]
         assert set(rows["Setup (s)"]) == {5.0}
         assert set(rows["Approach (s)"]) == {5.0}
         assert set(rows["Release (s)"]) == {4.0}
+        tvs_rows = df[df["Resource ID"].isin(tvs_release)]
+        assert len(tvs_rows) == 1 and set(tvs_rows["Setup (s)"]) == {0.0} and set(tvs_rows["Release (s)"]) == {15.0}
         assert summary.release_override_note is None
 
     @pytest.mark.parametrize("direction", _DIRECTIONS, ids=lambda d: d.name)
@@ -1648,7 +1665,12 @@ class TestSignallingParameterReconciliationV1113:
         assert summary.block_release_overrides == ((5.0, n_blocks),)
         assert f"5.0 s on {n_blocks} of {n_blocks} blocks" in summary.release_override_note
         assert "no block uses the system default (4.0 s)" in summary.release_override_note
+        # v1.15.4: TVS_SECTION intervals (06: TVS_01) carry the TVS release delay, not the block one.
+        tvs_release = pkg.metadata["signalling_timing"]["tvs_release_delay_s"]
         for iv in pkg.metadata["blocking_intervals"]:
+            if iv.resource_id in tvs_release:
+                assert iv.decomposition.release_time_s == tvs_release[iv.resource_id] == 15.0
+                continue
             assert iv.decomposition.release_time_s == 5.0  # table == disclosed per-block value
         note = doc.sections[ReportSectionId.DETAILED_RESOURCE_TIMING].tables[0].metadata["footnote"]
         assert f"per-block override 5.0 s on {n_blocks} of {n_blocks} blocks" in note

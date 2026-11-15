@@ -30,6 +30,7 @@ from headway.signalling.block_geometry_validation import (
     build_alignment_frame,
     validate_block_geometry,
 )
+from headway.signalling.resource_types import ResourceCategory
 from headway.ui.file_manager import FileManager
 from headway.ui.simulation_runner import (
     SimulationRunner,
@@ -388,7 +389,12 @@ class TestTask4SpeedContinuity:
     @pytest.mark.parametrize("case", ["06", "05T"])
     def test_no_discontinuity_at_any_contiguous_boundary(self, runs, case, direction):
         pkg, _doc = runs[(case, direction)]
-        ivs = sorted(pkg.blocking_intervals, key=lambda i: i.physical_start_offset_m)
+        # v1.15.4: TVS_SECTION intervals (overlapping the blocks) are not part of the block chain
+        ivs = sorted((i for i in pkg.blocking_intervals if i.resource_category == ResourceCategory.TRACK_BLOCK),
+                     key=lambda i: i.physical_start_offset_m)
+        assert len(ivs) == len(pkg.blocking_intervals) - sum(
+            1 for i in pkg.blocking_intervals if i.resource_category == ResourceCategory.TVS_SECTION
+        )
         pairs = [(a, b) for a, b in zip(ivs, ivs[1:]) if abs(a.physical_end_offset_m - b.physical_start_offset_m) < 1e-6]
         assert len(pairs) == len(ivs) - 1  # all blocks contiguous
         bad = [(a.resource_id, b.resource_id, a.decomposition.v_out_kmh, b.decomposition.v_in_kmh)
