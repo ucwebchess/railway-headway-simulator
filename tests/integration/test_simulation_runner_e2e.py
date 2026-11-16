@@ -1077,29 +1077,31 @@ class TestCleanExampleErrorPaths:
         assert "ERR_HEADWAY_INFEASIBLE" in str(exc_info.value)
 
 
-class TestV1154TvsGovernedHeadway:
-    """v1.15.4: the TVS sections of 04_tunnel_tvs are enforced in the simulation (Pass 1 and
-    Pass 2), so the TVS single-train rule now governs its Technical Headway.
-
-    Block-only Technical Headway before v1.15.4: 121.0 s FORWARD / 118.0 s REVERSE. With the
-    TVS registered, the controlling interval is the TVS_SECTION entered second in the running
-    direction: [entry request at the braking-distance lookahead, rear clearance + 20 s release
-    delay] = 140.0 s in both directions (symmetric 2 x 2.2 km tunnel).
+class TestV1155TvsSeparatedFromNormalHeadway:
+    """v1.15.5 (replaces v1.15.4 TestV1154TvsGovernedHeadway): the TVS sections of 04_tunnel_tvs
+    are still enforced in the simulation (Pass 1 and Pass 2), but the TVS single-train rule is an
+    emergency restriction. The Technical Minimum Headway and the Controlling Bottleneck describe
+    normal signalling (track blocks): 121.0 s / BLK_T01 FORWARD, 118.0 s / BLK_T02 REVERSE. The
+    emergency TVS headway (140.0 s, symmetric 2 x 2.2 km tunnel) drives the Pass 2 dispatch only.
     """
 
     @pytest.mark.parametrize(
-        "direction, bottleneck",
-        [(RunningDirection.FORWARD, "TVS_02"), (RunningDirection.REVERSE, "TVS_01")],
+        "direction, normal_s, bottleneck",
+        [(RunningDirection.FORWARD, 121.0, "BLK_T01"), (RunningDirection.REVERSE, 118.0, "BLK_T02")],
         ids=["FORWARD", "REVERSE"],
     )
-    def test_04_tvs_governs_technical_headway(self, direction, bottleneck):
+    def test_04_block_governs_technical_headway_tvs_drives_dispatch(self, direction, normal_s, bottleneck):
         project, report, _ = load_corrected_variant("04_tunnel_tvs")
         assert report.is_simulation_ready
         pkg, doc = SimulationRunner.run_simulation_pipeline(project=project, running_direction=direction)
-        assert pkg.metadata["technical_minimum_headway_s"] == pytest.approx(140.0)
+        assert pkg.metadata["technical_headway_metrics"] == {
+            "normal_headway_s": pytest.approx(normal_s),
+            "emergency_tvs_headway_s": pytest.approx(140.0),
+            "effective_dispatch_headway_s": pytest.approx(140.0),
+        }
+        assert pkg.metadata["technical_minimum_headway_s"] == pytest.approx(normal_s)
         assert pkg.metadata["controlling_bottleneck_id"] == bottleneck
-        assert doc.executive_kpis.technical_headway_s == pytest.approx(140.0)
+        assert pkg.metadata["theoretical_capacity_tph"] == round(3600.0 / normal_s, 1)
+        assert doc.executive_kpis.technical_headway_s == pytest.approx(normal_s)
         assert doc.executive_kpis.controlling_bottleneck_id == bottleneck
-        # Previous block-only headway is superseded (TVS release delay now part of the headway)
-        assert pkg.metadata["technical_minimum_headway_s"] > {RunningDirection.FORWARD: 121.0,
-                                                              RunningDirection.REVERSE: 118.0}[direction]
+        assert not doc.executive_kpis.controlling_bottleneck_id.startswith("TVS")

@@ -273,14 +273,13 @@ _SHIPPED = {
     "07c": lambda: load_corrected_variant("07_hsr_140km")[0],
 }
 # v1.15.0.1 baseline (headway s, journey s, existing warning codes).
-# v1.15.4: 04c headway 121.0/118.0 -> 140.0/140.0 s. Its TVS sections are now enforced in the
-# simulation and TVS_02 (FORWARD) / TVS_01 (REVERSE) govern the Technical Headway (entry request
-# at the braking-distance lookahead to rear clearance + 20 s release delay). Journey unchanged.
+# v1.15.5: technical_minimum_headway_s is the normal (block/route/platform) headway; 04c is back
+# to 121.0/118.0 s (v1.15.4 reported its 140.0 s emergency TVS headway). Journey unchanged.
 _BASELINE = {
     ("01c", "FORWARD"): (163.0, 247.0, []), ("01c", "REVERSE"): (159.0, 247.0, []),
     ("02_bidirectional", "FORWARD"): (89.0, 136.0, []), ("02_bidirectional", "REVERSE"): (87.0, 134.0, []),
     ("03", "FORWARD"): (140.0, 171.0, []), ("03", "REVERSE"): (179.0, 172.0, ["WARNING_ENTRY_GAP"] * 2),
-    ("04c", "FORWARD"): (140.0, 201.0, []), ("04c", "REVERSE"): (140.0, 201.0, []),
+    ("04c", "FORWARD"): (121.0, 201.0, []), ("04c", "REVERSE"): (118.0, 201.0, []),
     ("05c", "FORWARD"): (192.0, 1559.0, []), ("05c", "REVERSE"): (271.0, 1579.0, []),
     ("06", "FORWARD"): (160.0, 304.0, []), ("06", "REVERSE"): (158.0, 300.0, []),
     ("07c", "FORWARD"): (251.0, 2969.0, []), ("07c", "REVERSE"): (257.0, 2969.0, []),
