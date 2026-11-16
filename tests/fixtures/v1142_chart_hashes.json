@@ -1,5 +1,5 @@
 {
-  "_comment": "v1.14.2 default-off chart output: sha256 of fig.to_json() + trace names, captured on unmodified main 0355ddf via SimulationRunner.run_simulation_pipeline -> doc.figures_data, in the CI environment (Python 3.11, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6). Plotly's JSON includes its template, so the hashes are plotly-version specific, like fixtures/v1141_chart_hashes.json. v1.14.5: the fig_blocking_stairway hashes (here and in v1141_chart_hashes.json) were regenerated in the same CI environment after Task 4 moved the stairway annotation; the JSON differs from unmodified main 9080e82 only in layout.annotations[1] (x 0.02 -> 0.5, xanchor center and yanchor top added). The speed-alignment hashes are unchanged. v1.15.0 (#69): 04_tunnel_tvs REVERSE/fig_blocking_stairway regenerated in the same environment; the REVERSE follower shift is 118.0 s instead of 220.0 s because the dispatcher now reserves the true entry block BLK_T02 instead of BLK_T01. No other entry changed. v1.15.4: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway entries (hash, names and structure) were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): TVS sections are now enforced in the simulation, so the follower shift is +140.0 s (was +121.0/+118.0 s) and the TVS_SECTION intervals appear in the stairway. All other entries are unchanged. v1.15.5: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway sha256 were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): the annotation and the controlling-bottleneck highlight now show the normal block headway (121.0/118.0 s, BLK_T01/BLK_T02) instead of the TVS headway; trace names and structure are unchanged (follower still shifted +140.0 s, the effective dispatch headway).",
+  "_comment": "v1.14.2 default-off chart output: sha256 of fig.to_json() + trace names, captured on unmodified main 0355ddf via SimulationRunner.run_simulation_pipeline -> doc.figures_data, in the CI environment (Python 3.11, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6). Plotly's JSON includes its template, so the hashes are plotly-version specific, like fixtures/v1141_chart_hashes.json. v1.14.5: the fig_blocking_stairway hashes (here and in v1141_chart_hashes.json) were regenerated in the same CI environment after Task 4 moved the stairway annotation; the JSON differs from unmodified main 9080e82 only in layout.annotations[1] (x 0.02 -> 0.5, xanchor center and yanchor top added). The speed-alignment hashes are unchanged. v1.15.0 (#69): 04_tunnel_tvs REVERSE/fig_blocking_stairway regenerated in the same environment; the REVERSE follower shift is 118.0 s instead of 220.0 s because the dispatcher now reserves the true entry block BLK_T02 instead of BLK_T01. No other entry changed. v1.15.4: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway entries (hash, names and structure) were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): TVS sections are now enforced in the simulation, so the follower shift is +140.0 s (was +121.0/+118.0 s) and the TVS_SECTION intervals appear in the stairway. All other entries are unchanged. v1.15.5: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway sha256 were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): the annotation and the controlling-bottleneck highlight now show the normal block headway (121.0/118.0 s, BLK_T01/BLK_T02) instead of the TVS headway; trace names and structure are unchanged (follower still shifted +140.0 s, the effective dispatch headway). v1.15.6: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway fixtures (names, structure, sha256) were regenerated: the stairs show TRACK_BLOCK intervals only (2 bars per train instead of 4), the follower is shifted by the normal headway (+121.0 s FWD / +118.0 s REV instead of +140.0 s) and the TVS_01/TVS_02 occupations are faint background layout shapes (no trace, no legend entry).",
   "04_tunnel_tvs": {
     "FORWARD/fig_speed_alignment": {
       "sha256": "4036f5e8dcf2e9d68dbd727ddf76101664d515ce857cc4c8f45ec287da0b42f5",
@@ -11,9 +11,9 @@
     "FORWARD/fig_blocking_stairway": {
       "names": [
         "Leader Train (SRV_TNL_01)",
-        "Follower Train (SRV_TNL_01) [Shifted +140.0s]"
+        "Follower Train (SRV_TNL_01) [Shifted +121.0s]"
       ],
-      "sha256": "431a1ab19acb9b534b213738e2ace645cb973c2dbbc0c94162cdbbb2641affa7"
+      "sha256": "0f3871ffeceefca1bb148ec1e6d58fa2a1a235a34b4d1ff2f2be658e050a4efe"
     },
     "REVERSE/fig_speed_alignment": {
       "sha256": "ad3b1966978f14010c92758b36594425605942b9fa80cf26a7a72e2743db1536",
@@ -25,9 +25,9 @@
     "REVERSE/fig_blocking_stairway": {
       "names": [
         "Leader Train (SRV_TNL_01)",
-        "Follower Train (SRV_TNL_01) [Shifted +140.0s]"
+        "Follower Train (SRV_TNL_01) [Shifted +118.0s]"
       ],
-      "sha256": "d25f45ce3cc2c5e298f2c22374e24ba638468b412c2cabf7602678b6fbe57356"
+      "sha256": "e4b2866be04564960fc3e6d4f4e08286420e618c7c904cda7ad97f61fd1818d1"
     }
   },
   "07_hsr_140km": {

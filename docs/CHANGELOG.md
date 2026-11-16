@@ -34,6 +34,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.15.6] — 2026-11-16
+
+Headway visualization and speed-profile mask. Patch release (reporting and charts only).
+
+### Changed
+- **Section 10, Detailed Resource Blocking** (`ReportAssembler._build_section_detailed_timing`): lists TRACK_BLOCK intervals only. TVS_SECTION intervals (`TVS_*`) are no longer rows; Section 13 still assesses them.
+- **Blocking-time stairway** (`create_blocking_stairway_figure`, report and Results tab):
+  - The follower is shifted by the normal headway (`HeadwayResult.headway_s` = `normal_headway_s`), not by `effective_dispatch_headway_s`. The block stairs touch at the controlling block.
+  - The legend reads "Leader Train (…)" and "Follower Train (…) [Shifted +{normal_headway_s}s]".
+  - The stair traces contain TRACK_BLOCK intervals only.
+  - The TVS_SECTION occupations of the leader and the shifted follower are drawn as faint, unlabeled background rectangles: layout shapes, with no trace and no legend entry. The follower's TVS rectangle visibly overlaps the leader's.
+  - The annotation keeps the normal H and block bottleneck.
+
+### Added
+- **"Hide Speed Profile Outside Station Limits"** checkbox in the Simulation tab, default off:
+  - It is passed as `SimulationRunner.run_simulation_pipeline(hide_profile_outside_stations=…)` and stored as `metadata["hide_profile_outside_stations"]`.
+  - When it is on, `create_speed_distance_figure` masks the simulated-speed values (`None`) outside the leader's front standstill position at its first and last station stop. These positions are measured in the chart's own x frame, mirrored in REVERSE, so the visible curve starts and ends at 0 km/h.
+  - The x axis (data, autorange and range), the permissible speed envelope, the station markers, the TVS bands and `metadata["route_length_m"]` are unchanged.
+  - With fewer than 2 station stops nothing is masked. There is no warning and no error.
+  - New helper: `charts_speed.station_limits_km`.
+
+### Results
+- **04_tunnel_tvs:**
+  - Section 10 shows BLK_T01 and BLK_T02 only.
+  - The stairway follower is shifted +121.0 s FWD and +118.0 s REV; it was +140.0 s before.
+  - Pass 2 dispatch is still 140.0 s.
+- **07_hsr_140km with the mask on:**
+  - FWD: the visible curve runs from 0.565 to 139.224 km.
+  - REV: the visible curve runs from 139.070 to 0.411 km, on the reversed axis.
+  - In both directions the axis and envelope run from 0 to 140 km.
+
+### Physics engine changes
+- None. `multi_train_engine.py` and the Pass 2 dispatch (`effective_dispatch_headway_s`) are unchanged.
+
+### Tests
+- New: `tests/integration/test_v1156_headway_viz_and_mask.py` (9 tests). It covers:
+  - the Section 10 TRACK_BLOCK filter;
+  - the stairway shift, legend, annotation and TVS background, FWD and REV;
+  - the 07 mask, FWD and REV;
+  - the 03 single-stop no-op;
+  - the default-off flag.
+- Updated:
+  - `TestTvsHeadwaySeparationV1155`: the stairway legend now expects `+{normal}s`.
+  - `test_04_results_tab_stairway_keeps_tvs_intervals` is replaced by `test_04_results_tab_stairway_matches_report`: block stairs only, figure identical to the report.
+  - The signalling-parameter test asserts that Section 10 has no TVS rows. TVS timing is still checked on the TVS interval.
+  - `test_section5_and_section10_lengths_identical`: Section 5 TVS rows are checked against the TVS interval geometry.
+  - The UI wiring test covers the 5th checkbox.
+- Regenerated: the 04_tunnel_tvs FWD/REV `fig_blocking_stairway` fixtures (names, structure, sha256) in `v1142_chart_hashes.json` and `v1142_chart_structure.json`.
+
 ## [1.15.5] — 2026-11-15
 
 Separate the TVS headway from the normal signalling headway. Patch release (reporting separation). v1.15.4 made the TVS single-train rule physically enforced. Its TVS headway then became the headline "Technical Minimum Headway" and "Controlling Bottleneck" whenever it exceeded the block headway. The TVS rule is an emergency restriction, so normal capacity is again driven by signalling resources.

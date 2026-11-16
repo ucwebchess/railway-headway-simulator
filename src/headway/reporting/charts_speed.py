@@ -11,7 +11,7 @@ Satisfies:
 """
 
 import io
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -71,6 +71,39 @@ def compute_permissible_speed_envelope(
     return envelope
 
 
+def station_limits_km(
+    trajectory: TrainTrajectory,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> Optional[Tuple[float, float]]:
+    """v1.15.6: chart-axis positions (km) of the train front at its first and last station stop.
+
+    Taken from the trajectory itself (the stationary front position while dwelling, i.e.
+    speed 0 between arrival and departure of the stop record), so the values are in the speed
+    chart's own x frame (``round(front_distance_m / 1000, 4)``, alignment chainage; mirrored in
+    REVERSE) and the speed there is exactly 0 km/h. Returns ``(lo, hi)`` sorted, or ``None`` when
+    the train has fewer than 2 station stops (or a stop position cannot be found).
+    """
+    stops = sorted(
+        (r for r in ((metadata or {}).get("station_stops") or [])
+         if getattr(r, "train_id", None) == trajectory.train_id),
+        key=lambda r: float(r.arrival_time_s),
+    )
+    if len(stops) < 2 or not trajectory.samples:
+        return None
+
+    def _front_at_stop(rec: Any) -> Optional[float]:
+        t0, t1 = float(rec.arrival_time_s) - 1e-6, float(rec.departure_time_s) + 1e-6
+        for smp in trajectory.samples:
+            if t0 <= float(smp.time_s) <= t1 and float(smp.speed_ms) == 0.0:
+                return round(float(smp.front_distance_m) / 1000.0, 4)
+        return None
+
+    first, last = _front_at_stop(stops[0]), _front_at_stop(stops[-1])
+    if first is None or last is None:
+        return None
+    return (min(first, last), max(first, last))
+
+
 def create_speed_distance_figure(
     trajectories: Union[TrainTrajectory, Sequence[TrainTrajectory]],
     permissible_speed_envelope: Optional[Sequence[Dict[str, float]]] = None,
@@ -89,6 +122,16 @@ def create_speed_distance_figure(
 
     fig = go.Figure()
 
+    # v1.15.6: "Hide Speed Profile Outside Station Limits". The axis, the permissible envelope and
+    # the station markers are unchanged; only the simulated speed values outside the train front's
+    # first..last station stop positions (leader, chart frame) are set to None. With fewer than 2
+    # station stops nothing is masked.
+    limits_km = (
+        station_limits_km(traj_list[0], metadata)
+        if traj_list and bool((metadata or {}).get("hide_profile_outside_stations"))
+        else None
+    )
+
     # 1. Plot train speed trajectories (Trace 0: Simulated Speed)
     colors = [ChartColors.LEADER_TRAIN, ChartColors.FOLLOWER_TRAIN, ChartColors.OPPOSING_TRAIN, ChartColors.SECONDARY_BLUE]
 
@@ -98,11 +141,19 @@ def create_speed_distance_figure(
         role = "Leader" if idx == 0 and len(traj_list) > 1 else ("Follower" if idx == 1 else "")
         label = f"{traj.train_id} ({role})" if role else traj.train_id
 
+        speed_y = df["speed_kmh"]
+        if limits_km is not None:
+            lo_km, hi_km = limits_km
+            speed_y = [
+                v if lo_km <= float(x) <= hi_km else None
+                for x, v in zip(df["route_distance_km"], df["speed_kmh"])
+            ]
+
         trace_name = f"Simulated Speed ({label})" if len(traj_list) > 1 else f"Simulated Speed: {label}"
         fig.add_trace(
             go.Scatter(
                 x=df["route_distance_km"],
-                y=df["speed_kmh"],
+                y=speed_y,
                 mode="lines",
                 line=dict(color=t_color, width=2.5),
                 name=trace_name,

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 import pandas as pd
 import plotly.graph_objects as go
 
-from headway.analysis.blocking_time import ResourceBlockingInterval
+from headway.analysis.blocking_time import ResourceBlockingInterval, ResourceCategory
 from headway.analysis.headway_results import HeadwayResult, ResourceConflict
 from headway.infrastructure.direction import RunningDirection
 from headway.reporting.chart_theme import (
@@ -23,7 +23,7 @@ from headway.reporting.chart_theme import (
     get_plotly_layout,
 )
 from headway.reporting.charts_capacity import create_block_sensitivity_figure
-from headway.reporting.chart_overlays import add_tvs_overlay, add_station_overlay, apply_chart_overlays
+from headway.reporting.chart_overlays import TVS_FILL, add_tvs_overlay, add_station_overlay, apply_chart_overlays
 from headway.reporting.visualization_adapters import VisualizationAdapter
 
 
@@ -53,20 +53,21 @@ def create_blocking_stairway_figure(
         if blocking_intervals is not None
         else (meta_intervals if meta_intervals is not None else (headway_result.blocking_intervals or []))
     )
-    # v1.15.5: the follower is drawn at the real Pass 2 dispatch (effective dispatch headway =
-    # max(normal, emergency TVS)), so the TVS intervals show the physical constraint. The
-    # annotation and the controlling-bottleneck highlight describe the normal headway
-    # (headway_result: blocks, routes, platforms).
-    normal_hw_s = headway_result.headway_s
-    hw_metrics = (metadata or {}).get("technical_headway_metrics") or {}
-    dispatch_s = hw_metrics.get("effective_dispatch_headway_s")
-    shift_s = float(dispatch_s) if dispatch_s is not None else normal_hw_s
+    # v1.15.6: the follower is shifted by the normal headway (headway_result: blocks, routes,
+    # platforms), so the block stairs touch at the controlling block. The stairs show TRACK_BLOCK
+    # intervals only; the TVS_SECTION intervals of both trains are drawn as faint, unlabeled
+    # background rectangles (no legend entry). The Pass 2 dispatch itself still uses
+    # effective_dispatch_headway_s (simulation_runner); this is a visual shift only.
+    shift_s = headway_result.headway_s
 
     controlling_res_ids = {
         c.leader_resource_id
         for c in (headway_result.controlling_conflicts or [])
         if getattr(getattr(getattr(c, "leader_usage", None), "resource_category", None), "value", None) != "TVS"
     }
+
+    tvs_background = [bi for bi in intervals if getattr(bi, "resource_category", None) == ResourceCategory.TVS_SECTION]
+    intervals = [bi for bi in intervals if getattr(bi, "resource_category", None) == ResourceCategory.TRACK_BLOCK]
 
     # Distinct leader intervals in route order
     seen = set()
@@ -247,10 +248,35 @@ def create_blocking_stairway_figure(
         )
     )
 
+    # v1.15.6: TVS occupation of the leader and of the (visually shifted) follower as faint,
+    # unlabeled background rectangles behind the stairs (layout shapes: no trace, no legend).
+    seen_tvs = set()
+    for bi in sorted(tvs_background, key=lambda b: (b.start_time_s, b.resource_id)):
+        if getattr(bi, "train_id", None) == "TRN_FOLLOWER" or bi.resource_id in seen_tvs:
+            continue
+        if bi.physical_start_offset_m is None or bi.physical_end_offset_m is None:
+            continue
+        seen_tvs.add(bi.resource_id)
+        x0 = round(min(float(bi.physical_start_offset_m), float(bi.physical_end_offset_m)) / 1000.0, 3)
+        x1 = round(max(float(bi.physical_start_offset_m), float(bi.physical_end_offset_m)) / 1000.0, 3)
+        for offset in (0.0, shift_s):
+            fig.add_shape(
+                type="rect",
+                xref="x",
+                yref="y",
+                x0=x0,
+                x1=x1,
+                y0=round(bi.start_time_s + offset, 2),
+                y1=round(bi.end_time_s + offset, 2),
+                fillcolor=TVS_FILL,
+                line=dict(width=0),
+                layer="below",
+            )
+
     # Annotate critical headway shift
     bn_desc = headway_result.controlling_bottleneck_description
     hw_annotation = (
-        f"<b>Technical Minimum Headway: H = {normal_hw_s:.1f} s</b><br>"
+        f"<b>Technical Minimum Headway: H = {shift_s:.1f} s</b><br>"
         f"Governing Bottleneck: {bn_desc}"
     )
 

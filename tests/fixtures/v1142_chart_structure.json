@@ -1,5 +1,5 @@
 {
-  "_comment": "v1.15.2: Plotly-version-tolerant structural fingerprints of the default-off charts pinned by v1142_chart_hashes.json (v1142_default_off; tests/integration/test_v1143_chart_overlays.py) and v1141_chart_hashes.json (v1141_default_off; tests/integration/test_v1142_chart_overlays.py). Fields: trace_count, trace_names (sorted), x_range [min, max] of all trace x data (rounded 1e-6; the charts autorange), points_per_trace [name, n] in trace order. Captured on main ae5830f (v1.15.1) with plotly 7.1.0; every figure was verified against its SHA-256 at capture. hash_plotly_version: the SHA-256 fixtures are asserted only on this plotly version (docs/issues/plotly_upgrade_checklist.md). v1.15.4: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway entries (hash, names and structure) were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): TVS sections are now enforced in the simulation, so the follower shift is +140.0 s (was +121.0/+118.0 s) and the TVS_SECTION intervals appear in the stairway. All other entries are unchanged.",
+  "_comment": "v1.15.2: Plotly-version-tolerant structural fingerprints of the default-off charts pinned by v1142_chart_hashes.json (v1142_default_off; tests/integration/test_v1143_chart_overlays.py) and v1141_chart_hashes.json (v1141_default_off; tests/integration/test_v1142_chart_overlays.py). Fields: trace_count, trace_names (sorted), x_range [min, max] of all trace x data (rounded 1e-6; the charts autorange), points_per_trace [name, n] in trace order. Captured on main ae5830f (v1.15.1) with plotly 7.1.0; every figure was verified against its SHA-256 at capture. hash_plotly_version: the SHA-256 fixtures are asserted only on this plotly version (docs/issues/plotly_upgrade_checklist.md). v1.15.4: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway entries (hash, names and structure) were regenerated in the CI environment (Python 3.11.18, plotly 7.1.0, pandas 3.1.1, numpy 2.4.6): TVS sections are now enforced in the simulation, so the follower shift is +140.0 s (was +121.0/+118.0 s) and the TVS_SECTION intervals appear in the stairway. All other entries are unchanged. v1.15.6: the 04_tunnel_tvs FORWARD/REVERSE fig_blocking_stairway fixtures (names, structure, sha256) were regenerated: the stairs show TRACK_BLOCK intervals only (2 bars per train instead of 4), the follower is shifted by the normal headway (+121.0 s FWD / +118.0 s REV instead of +140.0 s) and the TVS_01/TVS_02 occupations are faint background layout shapes (no trace, no legend entry).",
   "hash_plotly_version": "7.1.0",
   "v1142_default_off": {
     "04_tunnel_tvs": {
@@ -27,21 +27,21 @@
       "FORWARD/fig_blocking_stairway": {
         "trace_count": 2,
         "trace_names": [
-          "Follower Train (SRV_TNL_01) [Shifted +140.0s]",
+          "Follower Train (SRV_TNL_01) [Shifted +121.0s]",
           "Leader Train (SRV_TNL_01)"
         ],
         "x_range": [
           0.1,
-          2.6
+          2.55
         ],
         "points_per_trace": [
           [
             "Leader Train (SRV_TNL_01)",
-            4
+            2
           ],
           [
-            "Follower Train (SRV_TNL_01) [Shifted +140.0s]",
-            4
+            "Follower Train (SRV_TNL_01) [Shifted +121.0s]",
+            2
           ]
         ]
       },
@@ -69,21 +69,21 @@
       "REVERSE/fig_blocking_stairway": {
         "trace_count": 2,
         "trace_names": [
-          "Follower Train (SRV_TNL_01) [Shifted +140.0s]",
+          "Follower Train (SRV_TNL_01) [Shifted +118.0s]",
           "Leader Train (SRV_TNL_01)"
         ],
         "x_range": [
           0.1,
-          2.6
+          2.45
         ],
         "points_per_trace": [
           [
             "Leader Train (SRV_TNL_01)",
-            4
+            2
           ],
           [
-            "Follower Train (SRV_TNL_01) [Shifted +140.0s]",
-            4
+            "Follower Train (SRV_TNL_01) [Shifted +118.0s]",
+            2
           ]
         ]
       }

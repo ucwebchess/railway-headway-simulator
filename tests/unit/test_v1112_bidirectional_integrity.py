@@ -582,6 +582,12 @@ class TestTask9Section5:
         df5 = doc.sections[S.LONGEST_OCCUPATIONS].tables[0].raw_dataframe
         df10 = doc.sections[S.DETAILED_RESOURCE_TIMING].tables[0].raw_dataframe
         len10 = dict(zip(df10["Resource ID"], df10["Length (m)"]))
+        # v1.15.6: Section 10 lists TRACK_BLOCK rows only; Section 5 still ranks TVS_SECTION
+        # occupations, whose length is checked against the TVS interval geometry instead.
+        assert not any(str(r).startswith("TVS_") for r in df10["Resource ID"])
+        for iv in _pkg.metadata["blocking_intervals"]:
+            if iv.resource_category.value == "TVS":
+                len10.setdefault(iv.resource_id, abs(iv.physical_end_offset_m - iv.physical_start_offset_m))
         for rid, km in zip(df5["Resource ID"], df5["Block Length (km)"]):
             assert km * 1000.0 == pytest.approx(len10[rid], abs=0.1), rid
         for rid, lm in re.findall(r"Resource '([^']+)' \(chainage km [-\d.]+, length (\d+) m\)",

@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
-from headway.analysis.blocking_time import ResourceBlockingInterval
+from headway.analysis.blocking_time import ResourceBlockingInterval, ResourceCategory
 from headway.analysis.headway_results import HeadwayResult, MixedTrafficHeadwayMatrix
 from headway.core.exceptions import ReportingError
 from headway.infrastructure.direction import RunningDirection
@@ -1860,12 +1860,20 @@ class ReportAssembler:
         direction: RunningDirection,
         controlling_resource_ids: Optional[Sequence[str]] = None,
     ) -> ReportSection:
-        """Section 10: Detailed Resource Timing Table (P14-SEC10-001)."""
-        intervals = (
+        """Section 10: Detailed Resource Timing Table (P14-SEC10-001).
+
+        v1.15.6: TRACK_BLOCK rows only. TVS_SECTION intervals (emergency single-train restriction,
+        v1.15.4/v1.15.5) are reported in Section 13 and are not part of the block timing table.
+        """
+        all_intervals = (
             package.metadata.get("blocking_intervals")
             if (package.metadata and "blocking_intervals" in package.metadata)
             else package.blocking_intervals
         )
+        intervals = [
+            iv for iv in (all_intervals or [])
+            if getattr(iv, "resource_category", None) == ResourceCategory.TRACK_BLOCK
+        ]
         is_app = bool(intervals)
         timing_note = cls._timing_columns_footnote(package)
         tables: List[EngineeringTable] = []

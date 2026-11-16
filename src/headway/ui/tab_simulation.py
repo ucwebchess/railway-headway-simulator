@@ -98,6 +98,10 @@ def create_simulation_tab() -> Dict[str, Any]:
             components["show_stations_stairway"] = gr.Checkbox(label="Show stations on Blocking Stairway", value=False)
             components["show_tvs_speed"] = gr.Checkbox(label="Show TVS zones on Speed Profile", value=False)
             components["show_stations_speed"] = gr.Checkbox(label="Show stations on Speed Profile", value=False)
+            # v1.15.6: mask the simulated speed outside the first..last station stop (default off).
+            components["hide_profile_outside_stations"] = gr.Checkbox(
+                label="Hide Speed Profile Outside Station Limits", value=False
+            )
 
         # Action Buttons Row
         with gr.Row():
@@ -211,6 +215,7 @@ def create_simulation_tab() -> Dict[str, Any]:
         show_stations_stairway: bool = False,
         show_tvs_speed: bool = False,
         show_stations_speed: bool = False,
+        hide_profile_outside_stations: bool = False,
     ) -> Tuple[float, str, str, str]:
         if not session_state.current_project:
             err = create_error_html({
@@ -245,6 +250,7 @@ def create_simulation_tab() -> Dict[str, Any]:
                 show_stations_stairway=show_stations_stairway,
                 show_tvs_speed=show_tvs_speed,
                 show_stations_speed=show_stations_speed,
+                hide_profile_outside_stations=bool(hide_profile_outside_stations),
             )
 
             # Store in session state
@@ -296,6 +302,7 @@ def create_simulation_tab() -> Dict[str, Any]:
             components["show_stations_stairway"],
             components["show_tvs_speed"],
             components["show_stations_speed"],
+            components["hide_profile_outside_stations"],
         ],
         outputs=[
             components["sim_progress_bar"],
