@@ -1637,8 +1637,11 @@ class TestSignallingParameterReconciliationV1113:
         assert set(rows["Setup (s)"]) == {5.0}
         assert set(rows["Approach (s)"]) == {5.0}
         assert set(rows["Release (s)"]) == {4.0}
-        tvs_rows = df[df["Resource ID"].isin(tvs_release)]
-        assert len(tvs_rows) == 1 and set(tvs_rows["Setup (s)"]) == {0.0} and set(tvs_rows["Release (s)"]) == {15.0}
+        # v1.15.6: Section 10 lists TRACK_BLOCK rows only; the TVS timing (setup 0, release 15 s)
+        # stays covered on the TVS interval above.
+        tvs_rows = df[df["Resource ID"].astype(str).str.replace("★", "").str.strip().isin(tvs_release)]
+        assert tvs_rows.empty
+        assert set(df["Category"]) == {"TRACK_BLOCK"}
         assert summary.release_override_note is None
 
     @pytest.mark.parametrize("direction", _DIRECTIONS, ids=lambda d: d.name)
@@ -1813,18 +1816,23 @@ class TestTvsHeadwaySeparationV1155:
         assert f"technical signalling line headway of {normal_s:.1f} s" in tvs_text
         assert f"the signalling headway ({normal_s:.1f} s)" in tvs_text
 
-        # Stairway: follower drawn at the real dispatch (+140 s); annotation and highlight normal.
+        # Stairway (v1.15.6): follower shifted by the normal headway; annotation and highlight normal.
         fig = doc.figures_data["fig_blocking_stairway"]
-        assert fig.data[1].name.endswith("[Shifted +140.0s]")
+        assert fig.data[1].name.endswith(f"[Shifted +{normal_s:.1f}s]")
         (ann,) = [a.text for a in fig.layout.annotations if "Technical Minimum Headway" in (a.text or "")]
         assert f"H = {normal_s:.1f} s" in ann and bottleneck in ann and "TVS" not in ann
         assert [cd[0] for cd in fig.data[0].customdata if cd[9] == "CONTROLLING BOTTLENECK"] == [bottleneck]
 
-    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
-    def test_04_results_tab_stairway_keeps_tvs_intervals(self, direction):
-        """The Results tab calls create_blocking_stairway_figure(primary_hw, metadata=...) without
-        explicit intervals; the primary HeadwayResult is now block-only, so the chart takes the
-        package intervals and still draws TVS_01/TVS_02, identical to the report stairway."""
+    @pytest.mark.parametrize(
+        "direction, normal_s",
+        [(RunningDirection.FORWARD, 121.0), (RunningDirection.REVERSE, 118.0)],
+        ids=["FORWARD", "REVERSE"],
+    )
+    def test_04_results_tab_stairway_matches_report(self, direction, normal_s):
+        """v1.15.6 (replaces test_04_results_tab_stairway_keeps_tvs_intervals): the Results tab
+        calls create_blocking_stairway_figure(primary_hw, metadata=...) without explicit intervals;
+        it takes the package intervals, draws block stairs only, keeps TVS_01/TVS_02 as background
+        rectangles and is identical to the report stairway."""
         from headway.reporting.charts_blocking import create_blocking_stairway_figure
         from headway.ui.simulation_runner import SimulationRunner
 
@@ -1833,7 +1841,9 @@ class TestTvsHeadwaySeparationV1155:
         primary_hw = next(iter(pkg.headway_results.values()))
         assert {iv.resource_id for iv in primary_hw.blocking_intervals}.isdisjoint({"TVS_01", "TVS_02"})
         fig = create_blocking_stairway_figure(primary_hw, metadata=pkg.metadata)
+        report_fig = doc.figures_data["fig_blocking_stairway"]
         ids = [cd[0] for cd in fig.data[0].customdata]
-        assert {"TVS_01", "TVS_02"} <= set(ids)
-        assert ids == [cd[0] for cd in doc.figures_data["fig_blocking_stairway"].data[0].customdata]
-        assert fig.data[1].name.endswith("[Shifted +140.0s]")
+        assert set(ids) == {"BLK_T01", "BLK_T02"}
+        assert ids == [cd[0] for cd in report_fig.data[0].customdata]
+        assert fig.data[1].name.endswith(f"[Shifted +{normal_s:.1f}s]")
+        assert fig.to_plotly_json() == report_fig.to_plotly_json()

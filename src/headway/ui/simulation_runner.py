@@ -325,6 +325,7 @@ class SimulationRunner:
         show_stations_stairway: bool = False,
         show_tvs_speed: bool = False,
         show_stations_speed: bool = False,
+        hide_profile_outside_stations: bool = False,
 
     ) -> Tuple[SimulationResultPackage, ReportDocument]:
         """Executes microscopic railway simulation and assembles the result package."""
@@ -1669,6 +1670,9 @@ class SimulationRunner:
                 "journey_time_s": float(traj_leader.journey_time_s),
                 "station_stops": station_stop_records,
                 "station_events": station_stop_records,
+                # v1.15.6: Speed Profile shows the simulated speed only between the first and the
+                # last station stop (visual mask; axis, envelope and route length unchanged).
+                "hide_profile_outside_stations": bool(hide_profile_outside_stations),
                 "chart_overlays": {"show_tvs_stairway": bool(show_tvs_stairway), "show_stations_stairway": bool(show_stations_stairway), "show_tvs_speed": bool(show_tvs_speed), "show_stations_speed": bool(show_stations_speed)},
                 "platform_records": platform_records,
                 "provenance_records": provenance_records,

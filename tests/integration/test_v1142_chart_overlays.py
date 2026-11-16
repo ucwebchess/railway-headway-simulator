@@ -149,7 +149,10 @@ def test_ui_checkboxes_default_off_and_wired():
         results = create_results_tab()
     for key in keys:
         assert components[key].value is False
+    # v1.15.6: the speed-profile station-limit mask checkbox follows the four overlay checkboxes.
+    assert components["hide_profile_outside_stations"].value is False
+    assert components["hide_profile_outside_stations"].label == "Hide Speed Profile Outside Station Limits"
     assert results["export_accel_csv_btn"].value == "Export Acceleration Phases CSV (.csv)"
     dependencies = demo.get_config_file()["dependencies"]
     run = next(d for d in dependencies if d["targets"] == [(components["btn_run_simulation"]._id, "click")])
-    assert run["inputs"][-4:] == [components[k]._id for k in keys]
+    assert run["inputs"][-5:] == [components[k]._id for k in keys + ["hide_profile_outside_stations"]]
