@@ -44,14 +44,29 @@ def create_blocking_stairway_figure(
     fig = go.Figure()
 
     running_dir = headway_result.running_direction
+    # v1.15.5: headway_result is the normal (block/route/platform) solution, so its own intervals
+    # exclude the TVS sections; without explicit intervals, use the package's full set
+    # (metadata["blocking_intervals"], incl. TVS) so the stairway keeps showing the TVS constraint.
+    meta_intervals = (metadata or {}).get("blocking_intervals")
     intervals = (
         blocking_intervals
         if blocking_intervals is not None
-        else (headway_result.blocking_intervals or [])
+        else (meta_intervals if meta_intervals is not None else (headway_result.blocking_intervals or []))
     )
-    shift_s = headway_result.headway_s
+    # v1.15.5: the follower is drawn at the real Pass 2 dispatch (effective dispatch headway =
+    # max(normal, emergency TVS)), so the TVS intervals show the physical constraint. The
+    # annotation and the controlling-bottleneck highlight describe the normal headway
+    # (headway_result: blocks, routes, platforms).
+    normal_hw_s = headway_result.headway_s
+    hw_metrics = (metadata or {}).get("technical_headway_metrics") or {}
+    dispatch_s = hw_metrics.get("effective_dispatch_headway_s")
+    shift_s = float(dispatch_s) if dispatch_s is not None else normal_hw_s
 
-    controlling_res_ids = {c.leader_resource_id for c in (headway_result.controlling_conflicts or [])}
+    controlling_res_ids = {
+        c.leader_resource_id
+        for c in (headway_result.controlling_conflicts or [])
+        if getattr(getattr(getattr(c, "leader_usage", None), "resource_category", None), "value", None) != "TVS"
+    }
 
     # Distinct leader intervals in route order
     seen = set()
@@ -235,7 +250,7 @@ def create_blocking_stairway_figure(
     # Annotate critical headway shift
     bn_desc = headway_result.controlling_bottleneck_description
     hw_annotation = (
-        f"<b>Technical Minimum Headway: H = {shift_s:.1f} s</b><br>"
+        f"<b>Technical Minimum Headway: H = {normal_hw_s:.1f} s</b><br>"
         f"Governing Bottleneck: {bn_desc}"
     )
 

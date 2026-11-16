@@ -784,14 +784,24 @@ class ReportAssembler:
             if (package.metadata and "blocking_intervals" in package.metadata)
             else package.blocking_intervals
         )
+        # v1.15.5: the Technical Minimum Headway and the Controlling Bottleneck describe normal
+        # operation (track blocks, interlocking routes, platforms). The emergency TVS headway
+        # (technical_headway_metrics["emergency_tvs_headway_s"]) is reported in Section 13 only.
+        hw_metrics = (package.metadata or {}).get("technical_headway_metrics") or {}
         if primary_hw:
             hw_s = primary_hw.headway_s
             bottleneck_id = primary_hw.reference_point_id or "UNKNOWN"
-            if primary_hw.controlling_conflicts:
-                c = primary_hw.controlling_conflicts[0]
+            normal_conflicts = [
+                c for c in (primary_hw.controlling_conflicts or [])
+                if not cls._is_tvs_conflict(c)
+            ]
+            if normal_conflicts:
+                c = normal_conflicts[0]
                 bottleneck_id = c.leader_resource_id
                 bottleneck_type = str(getattr(c, "bottleneck_type", "CRITICAL_BLOCK"))
                 bottleneck_loc = getattr(c, "conflict_point_m", 0.0) or getattr(c, "physical_location_m", 0.0) or 0.0
+            if hw_metrics.get("normal_headway_s") is not None:
+                hw_s = float(hw_metrics["normal_headway_s"])
 
         elif intervals:
             # Longest blocking interval fallback
@@ -1102,6 +1112,13 @@ class ReportAssembler:
             f"Consequently, derating the performance factor to {pf_asked:.2f} extends the position-dependent "
             f"running time by {delta:.1f} s and increases the technical headway by {pct:.1f}% to {hw_new:.1f} s."
         )
+
+    @staticmethod
+    def _is_tvs_conflict(conflict: Any) -> bool:
+        """v1.15.5: True when the conflict is on a TVS section (never a normal bottleneck)."""
+        usage = getattr(conflict, "leader_usage", None)
+        cat = getattr(usage, "resource_category", None) if usage is not None else None
+        return getattr(cat, "value", cat) == "TVS"
 
     @classmethod
     def _build_bottleneck_diagnosis(cls, primary_hw: Optional[HeadwayResult]) -> Optional[BottleneckDiagnosis]:
@@ -2315,7 +2332,10 @@ class ReportAssembler:
 
             primary_hw = next(iter(package.headway_results.values())) if package.headway_results else None
             meta = package.metadata or {}
-            H_sig_val = meta.get("technical_minimum_headway_s")
+            # v1.15.5: H_sig is the normal signalling headway (blocks, routes, platforms).
+            H_sig_val = (meta.get("technical_headway_metrics") or {}).get("normal_headway_s")
+            if H_sig_val is None:
+                H_sig_val = meta.get("technical_minimum_headway_s")
             if H_sig_val is not None:
                 H_sig = float(H_sig_val)
             elif primary_hw is not None:

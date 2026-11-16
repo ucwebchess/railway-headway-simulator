@@ -132,6 +132,14 @@ class TrainOverhangWarning(UserWarning):
     at. Option B: the overhang is disclosed (Section 0.0, Sections 6 and 11) and the simulation continues."""
 
 
+# v1.15.5: resource categories of the normal (signalling) Technical Minimum Headway. TVS_SECTION
+# intervals form the separate emergency TVS headway; any other category raises
+# ERR_HEADWAY_RESOURCE_UNCLASSIFIED.
+NORMAL_HEADWAY_CATEGORIES = frozenset(
+    {ResourceCategory.TRACK_BLOCK, ResourceCategory.INTERLOCKING_ROUTE, ResourceCategory.PLATFORM}
+)
+
+
 class SimulationRunnerError(SimulationError):
     """Raised when simulation runner encounters an operational or mapping error (DEF-06)."""
 
@@ -887,41 +895,65 @@ class SimulationRunner:
 
         blocking_intervals.sort(key=lambda i: (i.start_time_s, i.end_time_s))
 
-        leader_timeline = BlockingTimeline(
-            train_id="TRN_LEADER",
-            service_id=service_label,
-            route_id=simulated_route.route_id,
-            running_direction=running_direction,
-            reference_event_name="DEPARTURE",
-            reference_event_time_s=0.0,
-            intervals=blocking_intervals,
-        )
-        follower_timeline = BlockingTimeline(
-            train_id="TRN_FOLLOWER",
-            service_id=service_label,
-            route_id=simulated_route.route_id,
-            running_direction=running_direction,
-            reference_event_name="DEPARTURE",
-            reference_event_time_s=0.0,
-            intervals=[iv.shift(0.0, new_interval_id=f"{iv.interval_id}_FOL") for iv in blocking_intervals],
-        )
+        # v1.15.5: two technical headways from the same Pass 1 blocking intervals.
+        # - normal_headway_s: track blocks, interlocking routes and platforms (normal signalling
+        #   operation). It is the Technical Minimum Headway, the controlling bottleneck and the
+        #   basis of every report metric (capacity, sensitivity, Monte Carlo, Section 13 H_sig).
+        # - emergency_tvs_headway_s: TVS sections only (emergency single-train restriction).
+        # The Pass 2 follower is dispatched at effective_dispatch_headway_s = max(both), so the
+        # v1.15.4 TVS enforcement still holds physically in the simulation.
+        normal_ivs: List[ResourceBlockingInterval] = []
+        tvs_ivs: List[ResourceBlockingInterval] = []
+        for iv in blocking_intervals:
+            if iv.resource_category in NORMAL_HEADWAY_CATEGORIES:
+                normal_ivs.append(iv)
+            elif iv.resource_category == ResourceCategory.TVS_SECTION:
+                tvs_ivs.append(iv)
+            else:
+                raise SimulationRunnerError(
+                    f"ERR_HEADWAY_RESOURCE_UNCLASSIFIED: blocking interval {iv.resource_id} has resource "
+                    f"category {getattr(iv.resource_category, 'value', iv.resource_category)}, which is "
+                    "neither a normal headway resource (TRACK_BLOCK, INTERLOCKING_ROUTE, PLATFORM) nor a "
+                    "TVS_SECTION.",
+                    error_code="ERR_HEADWAY_RESOURCE_UNCLASSIFIED",
+                )
 
-        solver = TechnicalHeadwaySolver(minimum_dispatch_headway_s=0.0, planning_margin_s=0.0)
-        hw_result = solver.solve_pairwise_headway(
-            leader_timeline=leader_timeline,
-            follower_timeline=follower_timeline,
-            run_id=run_id,
-            scenario_id=scenario_id,
-            performance_factor=eff_pf,
-            performance_factor_source=eff_pf_src,
-            planning_margin_s=planning_margin_s,
-        )
-
-        if not math.isfinite(hw_result.headway_s) or hw_result.headway_s <= 0.0 or hw_result.verification_status == HeadwayValidationStatus.INFEASIBLE:
-            raise HeadwayInfeasibleError(
-                f"ERR_HEADWAY_INFEASIBLE: Technical headway solution {hw_result.headway_s} s is infeasible."
+        def _solve(intervals: List[ResourceBlockingInterval]) -> HeadwayResult:
+            leader_tl = BlockingTimeline(
+                train_id="TRN_LEADER",
+                service_id=service_label,
+                route_id=simulated_route.route_id,
+                running_direction=running_direction,
+                reference_event_name="DEPARTURE",
+                reference_event_time_s=0.0,
+                intervals=list(intervals),
             )
+            follower_tl = BlockingTimeline(
+                train_id="TRN_FOLLOWER",
+                service_id=service_label,
+                route_id=simulated_route.route_id,
+                running_direction=running_direction,
+                reference_event_name="DEPARTURE",
+                reference_event_time_s=0.0,
+                intervals=[iv.shift(0.0, new_interval_id=f"{iv.interval_id}_FOL") for iv in intervals],
+            )
+            res = TechnicalHeadwaySolver(minimum_dispatch_headway_s=0.0, planning_margin_s=0.0).solve_pairwise_headway(
+                leader_timeline=leader_tl,
+                follower_timeline=follower_tl,
+                run_id=run_id,
+                scenario_id=scenario_id,
+                performance_factor=eff_pf,
+                performance_factor_source=eff_pf_src,
+                planning_margin_s=planning_margin_s,
+            )
+            if not math.isfinite(res.headway_s) or res.headway_s <= 0.0 or res.verification_status == HeadwayValidationStatus.INFEASIBLE:
+                raise HeadwayInfeasibleError(
+                    f"ERR_HEADWAY_INFEASIBLE: Technical headway solution {res.headway_s} s is infeasible."
+                )
+            return res
 
+        # Normal headway: the primary HeadwayResult of the package (KPI, conflict tables, stairway).
+        hw_result = _solve(normal_ivs)
         required_hw_s = hw_result.headway_s
         bottleneck_id = (
             hw_result.controlling_conflicts[0].leader_resource_id
@@ -930,17 +962,26 @@ class SimulationRunner:
         )
         hw_result.reference_point_id = bottleneck_id
 
+        emergency_tvs_headway_s: Optional[float] = _solve(tvs_ivs).headway_s if tvs_ivs else None
+        dispatch_hw_s = max(required_hw_s, emergency_tvs_headway_s or 0.0)
+        technical_headway_metrics = {
+            "normal_headway_s": float(required_hw_s),
+            "emergency_tvs_headway_s": float(emergency_tvs_headway_s) if emergency_tvs_headway_s is not None else None,
+            "effective_dispatch_headway_s": float(dispatch_hw_s),
+        }
+
         if tracker:
             tracker.check_cancellation()
-            tracker.update(current_step=45, stage="Pass 2: Multi-Train Validation Integration", status_message=f"Integrating follower train dispatched at {required_hw_s:.1f} s...")
+            tracker.update(current_step=45, stage="Pass 2: Multi-Train Validation Integration", status_message=f"Integrating follower train dispatched at {dispatch_hw_s:.1f} s...")
 
-        # 3. Pass 2: Multi-Train Validation with Follower Dispatched at technical minimum headway
+        # 3. Pass 2: Multi-Train Validation with the follower dispatched at the effective dispatch
+        # headway (v1.15.5: max(normal, emergency TVS); the TVS gate stays enforced physically)
         traj_leader, traj_follower, _, train_leader, coord_p2 = cls._run_multitrain_simulation(
             track_links=track_links,
             primary_tt=primary_tt,
             running_direction=running_direction,
             eff_pf=eff_pf,
-            required_hw_s=required_hw_s,
+            required_hw_s=dispatch_hw_s,
             total_length_m=total_length_m,
             max_speed_ms=max_speed_ms,
             stops=service_stops,
@@ -1666,6 +1707,8 @@ class SimulationRunner:
                 "performance_factor_results": performance_factor_results,
                 "technical_minimum_headway_s": required_hw_s,
                 "controlling_bottleneck_id": bottleneck_id,
+                # v1.15.5: normal (block/route/platform) vs emergency TVS headway; Pass 2 dispatch.
+                "technical_headway_metrics": technical_headway_metrics,
                 "theoretical_capacity_tph": round(3600.0 / required_hw_s, 1),
                 "planning_capacity_tph": round(3600.0 / (required_hw_s + planning_margin_s), 1),
                 "blocking_intervals": blocking_intervals,

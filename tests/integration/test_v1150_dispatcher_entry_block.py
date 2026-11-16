@@ -197,17 +197,17 @@ def test_wrong_block_01c_reverse_fixed():
 
 
 def test_wrong_block_04c_reverse_fixed():
-    # v1.15.4: 118.0 -> 140.0 s; 04c's TVS sections are now enforced and TVS_01 governs the
-    # REVERSE headway. The dispatcher entry block (the #69 fix pinned here) is unchanged.
-    _assert_fixed("04c", "BLK_T02", 140.0, 220.0)
+    # v1.15.5: the Technical Minimum Headway is the normal (block) headway again, 118.0 s. The
+    # emergency TVS headway (140.0 s) drives only the Pass 2 dispatch.
+    _assert_fixed("04c", "BLK_T02", 118.0, 220.0)
 
 
 def test_wrong_block_02_bidirectional_reverse_fixed():
     _assert_fixed("02_bidirectional", "BLK_U2", 87.0, 153.0)
 
 
-# v1.15.4: 04c 121.0 -> 140.0 s (TVS_02 governs; TVS now enforced in the simulation).
-@pytest.mark.parametrize("name, block, headway_s", [("01c", "BLK_01", 163.0), ("04c", "BLK_T01", 140.0), ("02_bidirectional", "BLK_U1", 89.0)])
+# v1.15.5: 04c is the normal (block) headway, 121.0 s, again (v1.15.4 reported the 140.0 s TVS headway).
+@pytest.mark.parametrize("name, block, headway_s", [("01c", "BLK_01", 163.0), ("04c", "BLK_T01", 121.0), ("02_bidirectional", "BLK_U1", 89.0)])
 def test_forward_unchanged(name, block, headway_s):
     r = run(name, FWD)
     assert r["headway_s"] == pytest.approx(headway_s, abs=0.5)
@@ -219,19 +219,25 @@ def test_forward_unchanged(name, block, headway_s):
 # 7: no block on the first link (u8000-like layout)
 # ----------------------------------------------------------------------------------------------
 
-# v1.15.4: the headway was 57.0 s (block-only, as on main c68878c). The layout keeps 06's TVS_01
-# (LNK_02 600 m -> LNK_03 500 m, release delay 15 s); with TVS enforced in the simulation, TVS_01
-# now governs: 75.0 s FORWARD / 77.0 s REVERSE. Dispatch behaviour (the subject here) is unchanged.
-@pytest.mark.parametrize("direction, journey_s, headway_s", [(FWD, 304.0, 75.0), (REV, 300.0, 77.0)],
+# v1.15.5: headway 57.0 s again, as on main c68878c (block headway). The layout keeps 06's
+# TVS_01 (LNK_02 600 m -> LNK_03 500 m, release delay 15 s), which v1.15.4 enforces in the
+# simulation; its emergency TVS headway (75.0 s FORWARD / 77.0 s REVERSE) drives the Pass 2
+# dispatch only. Dispatch behaviour (the subject here) is unchanged.
+@pytest.mark.parametrize("direction, journey_s, tvs_s", [(FWD, 304.0, 75.0), (REV, 300.0, 77.0)],
                          ids=lambda v: getattr(v, "name", str(v)))
-def test_synthetic_u8000_first_link_layout(direction, journey_s, headway_s):
-    """No reservation at dispatch, no warning; the TVS (v1.15.4) governs the headway."""
+def test_synthetic_u8000_first_link_layout(direction, journey_s, tvs_s):
+    """No reservation at dispatch, no warning, normal headway unaffected by the TVS."""
     r = run("synthetic_u8000_like", direction)
     assert r["dispatch_log"] == [("TRN_LEADER", None), ("TRN_LEADER", None), ("TRN_FOLLOWER", None)]
     assert r["origin_block_id"] is None
     assert r["warnings"] == [] and r["raw_entry_gap_warnings"] == []
-    assert r["headway_s"] == pytest.approx(headway_s, abs=0.5)
-    assert r["pkg"].metadata["controlling_bottleneck_id"] == "TVS_01"
+    assert r["headway_s"] == pytest.approx(57.0, abs=0.5)
+    assert not r["pkg"].metadata["controlling_bottleneck_id"].startswith("TVS")
+    assert r["pkg"].metadata["technical_headway_metrics"] == {
+        "normal_headway_s": pytest.approx(57.0, abs=0.5),
+        "emergency_tvs_headway_s": pytest.approx(tvs_s, abs=0.5),
+        "effective_dispatch_headway_s": pytest.approx(tvs_s, abs=0.5),
+    }
     assert r["journey_s"] == pytest.approx(journey_s, abs=0.5)
     assert warnings_section(r["doc"]).narrative_paragraphs == ["No warnings."]
 

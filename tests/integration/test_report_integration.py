@@ -1768,3 +1768,72 @@ def test_speed_chart_respects_route_link_sequence(direction, tmp_path):
     last_len_km = rsp.link_len(rsp.ROUTE_LAST) / 1000.0
     assert {y for x, y in pts if x < first_len_km - 1e-6} == {120.0}
     assert {y for x, y in pts if x > route_m / 1000.0 - last_len_km + 1e-6} == {80.0}
+
+
+class TestTvsHeadwaySeparationV1155:
+    """v1.15.5: the Executive KPIs (Technical Minimum Headway, capacity, Controlling Bottleneck)
+    report the normal block headway; the emergency TVS headway is kept out of the headline KPIs.
+    04_tunnel_tvs: normal 121.0 s / BLK_T01 (FORWARD), 118.0 s / BLK_T02 (REVERSE); emergency
+    TVS headway 140.0 s, which drives only the Pass 2 dispatch (stairway follower shift)."""
+
+    @pytest.mark.parametrize(
+        "direction, normal_s, bottleneck",
+        [(RunningDirection.FORWARD, 121.0, "BLK_T01"), (RunningDirection.REVERSE, 118.0, "BLK_T02")],
+        ids=["FORWARD", "REVERSE"],
+    )
+    def test_04_executive_kpis_use_normal_block_headway(self, direction, normal_s, bottleneck):
+        import re
+
+        from headway.ui.simulation_runner import SimulationRunner
+
+        proj, _, _ = load_corrected_variant("04_tunnel_tvs")
+        pkg, doc = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction)
+        metrics = pkg.metadata["technical_headway_metrics"]
+        assert metrics["normal_headway_s"] == pytest.approx(normal_s)
+        assert metrics["emergency_tvs_headway_s"] == pytest.approx(140.0)
+        assert metrics["effective_dispatch_headway_s"] == pytest.approx(140.0)
+
+        kpis = doc.executive_kpis
+        assert kpis.technical_headway_s == pytest.approx(normal_s)  # not the 140.0 s TVS headway
+        assert kpis.controlling_bottleneck_id == bottleneck
+        assert kpis.theoretical_capacity_tph == pytest.approx(round(3600.0 / normal_s, 1))
+
+        # Rendered KPI cards: normal values only, no TVS text, no extra card.
+        page = HtmlReportRenderer.render(doc, embed_interactive_plotly=False)
+        grid = page[page.index("<div class='kpi-grid'>"):]
+        grid = grid[:grid.index("<div class='two-col-grid'>")]
+        assert f"{normal_s:.1f} <span class='kpi-unit'>s</span>" in grid
+        assert bottleneck in grid
+        assert not any(w in grid for w in ("TVS", "Ventilation", "mergency", "140.0"))
+        assert len(re.findall(r"<div class='kpi-card[ ']", grid)) == 7
+        assert [w["code"] for w in pkg.metadata["warnings"]] == []
+
+        # Section 13 compares the TVS against the normal signalling headway (H_sig).
+        tvs_text = " ".join(doc.sections[ReportSectionId.TVS_ASSESSMENT].narrative_paragraphs)
+        assert f"technical signalling line headway of {normal_s:.1f} s" in tvs_text
+        assert f"the signalling headway ({normal_s:.1f} s)" in tvs_text
+
+        # Stairway: follower drawn at the real dispatch (+140 s); annotation and highlight normal.
+        fig = doc.figures_data["fig_blocking_stairway"]
+        assert fig.data[1].name.endswith("[Shifted +140.0s]")
+        (ann,) = [a.text for a in fig.layout.annotations if "Technical Minimum Headway" in (a.text or "")]
+        assert f"H = {normal_s:.1f} s" in ann and bottleneck in ann and "TVS" not in ann
+        assert [cd[0] for cd in fig.data[0].customdata if cd[9] == "CONTROLLING BOTTLENECK"] == [bottleneck]
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_04_results_tab_stairway_keeps_tvs_intervals(self, direction):
+        """The Results tab calls create_blocking_stairway_figure(primary_hw, metadata=...) without
+        explicit intervals; the primary HeadwayResult is now block-only, so the chart takes the
+        package intervals and still draws TVS_01/TVS_02, identical to the report stairway."""
+        from headway.reporting.charts_blocking import create_blocking_stairway_figure
+        from headway.ui.simulation_runner import SimulationRunner
+
+        proj, _, _ = load_corrected_variant("04_tunnel_tvs")
+        pkg, doc = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction)
+        primary_hw = next(iter(pkg.headway_results.values()))
+        assert {iv.resource_id for iv in primary_hw.blocking_intervals}.isdisjoint({"TVS_01", "TVS_02"})
+        fig = create_blocking_stairway_figure(primary_hw, metadata=pkg.metadata)
+        ids = [cd[0] for cd in fig.data[0].customdata]
+        assert {"TVS_01", "TVS_02"} <= set(ids)
+        assert ids == [cd[0] for cd in doc.figures_data["fig_blocking_stairway"].data[0].customdata]
+        assert fig.data[1].name.endswith("[Shifted +140.0s]")

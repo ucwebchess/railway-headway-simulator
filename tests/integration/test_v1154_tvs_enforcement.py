@@ -11,6 +11,10 @@ for fast approaches. These tests pin the fix:
 * TVS_SECTION blocking intervals carry geometry (no ERR_SEC05_GEOMETRY_MISSING) and end at rear
   clearance + release delay, so the Technical Headway now accounts for the TVS.
 * A 300 km/h follower held at a TVS brakes smoothly within the physical braking capability.
+
+v1.15.5: the TVS headway is reported separately as the emergency TVS headway. The Technical
+Minimum Headway is the normal (block) headway, and the Pass 2 dispatch uses
+effective_dispatch_headway_s = max(normal, emergency TVS), so on 04 the TVS drives the dispatch.
 """
 
 from __future__ import annotations
@@ -31,8 +35,11 @@ from headway.simulation.service_instance import ServiceType, TrainGenerator
 from tests.corrected_variants import load_corrected_variant
 
 DIRECTIONS = [RunningDirection.FORWARD, RunningDirection.REVERSE]
-# Below the v1.15.3 block-only Technical Headway of 04_tunnel_tvs (121 s FWD / 118 s REV).
+# Below the normal (block) Technical Headway of 04_tunnel_tvs (121 s FWD / 118 s REV).
 FORCED_DISPATCH_S = 100.0
+# v1.15.5: normal (block) headway and controlling block of 04_tunnel_tvs; emergency TVS headway.
+NORMAL_04 = {RunningDirection.FORWARD: (121.0, "BLK_T01"), RunningDirection.REVERSE: (118.0, "BLK_T02")}
+TVS_HEADWAY_04_S = 140.0
 
 
 def _run_04(monkeypatch, direction, forced_dispatch_s=None, release_delay_s=None, register_tvs=True):
@@ -107,6 +114,33 @@ def test_tvs_registered_in_both_passes(monkeypatch, direction):
         for tid in expected:
             assert coord.tvs_controller.configs[tid].release_delay_s == pytest.approx(20.0)
             assert _tvs_times(coord, tid, "TRN_LEADER", ResourceEventType.TVS_FRONT_ENTERED), (name, tid)
+
+
+@pytest.mark.parametrize("direction", DIRECTIONS, ids=lambda d: d.value)
+def test_dispatch_headway_driven_by_tvs(monkeypatch, direction):
+    """v1.15.5: the Pass 2 dispatch gap is effective_dispatch_headway_s, driven by the TVS
+    (140 s > block headway), while the Technical Minimum Headway and bottleneck stay normal."""
+    project, pkg, calls = _run_04(monkeypatch, direction)
+    normal_s, block_id = NORMAL_04[direction]
+    m = pkg.metadata["technical_headway_metrics"]
+    assert m["normal_headway_s"] == pytest.approx(normal_s)
+    assert m["emergency_tvs_headway_s"] == pytest.approx(TVS_HEADWAY_04_S)
+    assert m["emergency_tvs_headway_s"] > m["normal_headway_s"]
+    assert m["effective_dispatch_headway_s"] == pytest.approx(max(m["normal_headway_s"], m["emergency_tvs_headway_s"]))
+    assert m["effective_dispatch_headway_s"] == pytest.approx(TVS_HEADWAY_04_S)
+    assert pkg.metadata["technical_minimum_headway_s"] == pytest.approx(normal_s)
+    assert pkg.metadata["controlling_bottleneck_id"] == block_id
+
+    # Pass 2 follower is dispatched at the TVS-driven effective dispatch headway ...
+    (hw, out), = [c for c in calls if c[0] is not None]
+    assert hw == pytest.approx(m["effective_dispatch_headway_s"])
+    assert float(out[1].samples[0].time_s) == pytest.approx(TVS_HEADWAY_04_S)
+    # ... and the v1.15.4 TVS rule still holds in the simulation.
+    coord = out[4]
+    for tvs in project.infrastructure.tvs_sections:
+        (leader_clear,) = _tvs_times(coord, tvs.tvs_id, "TRN_LEADER", ResourceEventType.TVS_REAR_CLEARED)
+        (follower_entry,) = _tvs_times(coord, tvs.tvs_id, "TRN_FOLLOWER", ResourceEventType.TVS_FRONT_ENTERED)
+        assert follower_entry >= leader_clear + float(tvs.release_delay_s)
 
 
 @pytest.mark.parametrize("release_delay_s", [None, 60.0], ids=["shipped_20s", "inmemory_60s"])

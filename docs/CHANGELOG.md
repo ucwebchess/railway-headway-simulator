@@ -34,6 +34,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.15.5] — 2026-11-15
+
+Separate the TVS headway from the normal signalling headway. Patch release (reporting separation). v1.15.4 made the TVS single-train rule physically enforced. Its TVS headway then became the headline "Technical Minimum Headway" and "Controlling Bottleneck" whenever it exceeded the block headway. The TVS rule is an emergency restriction, so normal capacity is again driven by signalling resources.
+
+### Changed
+- **Two headways from the Pass 1 blocking intervals** (`SimulationRunner`):
+  - `normal_headway_s`: TRACK_BLOCK, INTERLOCKING_ROUTE and PLATFORM intervals. This is the Technical Minimum Headway and the controlling bottleneck (never a TVS).
+  - `emergency_tvs_headway_s`: TVS_SECTION intervals; `None` when the route has no TVS.
+  - Any other resource category raises `ERR_HEADWAY_RESOURCE_UNCLASSIFIED`.
+- **Pass 2 dispatch** uses `effective_dispatch_headway_s = max(normal, emergency TVS)`. The v1.15.4 TVS enforcement still holds the follower physically.
+- **New metadata:** `metadata["technical_headway_metrics"] = {normal_headway_s, emergency_tvs_headway_s, effective_dispatch_headway_s}`.
+- **Report metrics use the normal headway and block bottleneck:**
+  - `technical_minimum_headway_s`, `controlling_bottleneck_id`, and the primary `HeadwayResult` (conflict tables, bottleneck diagnosis);
+  - capacity (3600 / H), mixed-traffic matrix, block-length sensitivity, PF impact and Monte Carlo.
+- **Executive KPIs** (`ReportAssembler._build_executive_kpis`): the Technical Minimum Headway card uses `normal_headway_s`. The Controlling Bottleneck card uses the first non-TVS controlling conflict. There are no new cards, footnotes or warnings.
+- **Section 13:** H_sig is `normal_headway_s`. Section 13 still computes its own TVS headway and H_eff = max(H_tvs, H_sig).
+- **Blocking-time stairway** (`create_blocking_stairway_figure`):
+  - The follower is drawn at `effective_dispatch_headway_s`; the legend keeps "Shifted +X s". The TVS intervals show the physical constraint.
+  - The "Technical Minimum Headway: H = …" annotation and the controlling-bottleneck highlight use the normal headway and block bottleneck.
+  - Without explicit intervals (Results tab), the chart uses `metadata["blocking_intervals"]`, because the primary `HeadwayResult` is now block-only. This keeps the TVS bars in the UI too.
+
+### Results
+- **04_tunnel_tvs:** Technical Minimum Headway 140.0 / 140.0 s (TVS_02 / TVS_01) → **121.0 s (BLK_T01) FWD / 118.0 s (BLK_T02) REV**.
+  - Emergency TVS headway: 140.0 s in both directions; Pass 2 dispatch 140.0 s.
+- **Synthetic u8000-like layout:** 75.0 / 77.0 s → 57.0 s; the TVS dispatch stays at 75.0 / 77.0 s.
+- All other examples are unchanged: their normal headway already governed.
+
+### Physics engine changes
+- None. `multi_train_engine.py` is unchanged; the Pass 2 dispatch is the same as in v1.15.4.
+
+### Tests
+- New:
+  - `test_v1154_tvs_enforcement.py::test_dispatch_headway_driven_by_tvs` (FWD/REV): the Pass 2 dispatch gap equals `effective_dispatch_headway_s` = the TVS headway, and the TVS rule still holds.
+  - `test_report_integration.py::TestTvsHeadwaySeparationV1155` (FWD/REV): KPI = normal block headway and bottleneck; rendered KPI cards have no TVS text and no extra card; Section 13 uses H_sig = normal; stairway shift +140 s with normal annotation and highlight. `test_04_results_tab_stairway_keeps_tvs_intervals` (FWD/REV) covers the Results-tab call.
+- `test_simulation_runner_e2e.py`: `TestV1154TvsGovernedHeadway` → `TestV1155TvsSeparatedFromNormalHeadway`; it now asserts a block bottleneck.
+- Pins restored to the normal headway in `test_v1150_dispatcher_entry_block.py` (04c, u8000-like 57 s plus the TVS metrics) and in `test_v1151_fit_check_wiring.py` (04c).
+- Fixture: the 04_tunnel_tvs FWD/REV `fig_blocking_stairway` sha256 in `tests/fixtures/v1142_chart_hashes.json`, regenerated on the CI stack. The structure and trace names are unchanged.
+
 ## [1.15.4] — 2026-11-15
 
 TVS enforcement in the simulation pipeline. Minor release (safety-critical fix): the v1.15.4 audit found that the single-train rule for Tunnel Ventilation Sections was never enforced in the simulation. The engine's TVS entry gate existed, but `SimulationRunner` never registered the sections with the coordinator's `TVSController`, so TVS was a reporting-only post-processing step.
