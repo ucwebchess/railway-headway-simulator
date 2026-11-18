@@ -1693,6 +1693,10 @@ class SimulationRunner:
                     "deterministic_headway_s": float(required_hw_s),
                 },
                 "tvs_events": tvs_events,
+                # v2.1.0: Section 13 single-train safety verification. Read-only copy of the
+                # Pass 2 TVSController states (the gate that physically held the follower):
+                # one record per (train, TVS) with front entry, rear clearance and release.
+                "tvs_safety_records": cls._export_tvs_safety_records(coord_p2),
                 "permissible_speed_envelope": speed_envelope,
                 # v1.12.0: links of the SIMULATED ROUTE (ROUTE_LINK_SEQUENCE, nominal order).
                 "track_links": list(track_links),
@@ -2222,6 +2226,40 @@ class SimulationRunner:
                     envelope.append({"route_distance_m": end_m, "max_speed_kmh": float(spd)})
 
         return envelope
+
+    @staticmethod
+    def _export_tvs_safety_records(coord: Any) -> List[Dict[str, Any]]:
+        """v2.1.0: export the Pass 2 ``TVSController.train_states`` as plain dicts (reporting only).
+
+        No simulation state is changed. Records are ordered by front-entry time, then TVS ID and
+        train ID; trains that never requested a TVS have no record.
+        """
+        tc = getattr(coord, "tvs_controller", None)
+        if tc is None:
+            return []
+
+        def _t(v: Any) -> Optional[float]:
+            return None if v is None else round(float(v), 6)
+
+        records: List[Dict[str, Any]] = []
+        for (train_id, tvs_id), st in tc.train_states.items():
+            cfg = tc.configs.get(tvs_id)
+            records.append({
+                "tvs_id": tvs_id,
+                "train_id": train_id,
+                "request_time_s": _t(st.request_time_s),
+                "authorized_time_s": _t(st.authorized_time_s),
+                "front_entry_time_s": _t(st.front_entry_time_s),
+                "front_exit_time_s": _t(st.front_exit_time_s),
+                "rear_clear_time_s": _t(st.rear_clear_time_s),
+                "release_time_s": _t(st.release_time_s),
+                "release_delay_s": float(cfg.release_delay_s) if cfg is not None else None,
+            })
+        records.sort(key=lambda r: (
+            r["front_entry_time_s"] if r["front_entry_time_s"] is not None else float("inf"),
+            r["tvs_id"], r["train_id"],
+        ))
+        return records
 
     @staticmethod
     def _register_tvs_sections(

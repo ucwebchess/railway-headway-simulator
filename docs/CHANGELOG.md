@@ -34,6 +34,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] — 2026-11-18
+
+TVS single-train safety verification in Section 13. Minor release (new reporting verification). This release proves, from the simulation's own enforcement records, that the follower train stays outside a TVS zone until the leader has left it and the ventilation release delay has elapsed.
+
+### Added
+- **Pass 2 TVS records** (`SimulationRunner._export_tvs_safety_records`): `metadata["tvs_safety_records"]` is a read-only copy of the Pass 2 `TVSController.train_states`, the gate that physically enforces the single-train rule.
+  - It holds one record per train and TVS: request, authorisation, front entry, rear clearance, release time and release delay.
+- **`tables.tvs_safety_rows`** derives one row per TVS zone traversed, in leader entry order:
+  - Leader Exit = the leader's rear clearance.
+  - Follower Entry = the follower front's entry.
+  - Clearance Gap = Follower Entry − Leader Exit.
+  - Status = PASS if Gap ≥ Required Delay (the TVS release delay), FAIL otherwise.
+  - A zone without both trains' records raises `ERR_REPORT_TVS_SAFETY_INCOMPLETE`.
+- **`tables.create_tvs_safety_table`** builds `TBL_TVS_SAFETY` with the columns TVS ID, Leader Exit Time (s), Follower Entry Time (s), Clearance Gap (s), Required Delay (s) and Status.
+- **`charts_tvs.create_tvs_safety_verification_figure`**: a leader/follower Gantt chart for the governing TVS zone (longest leader occupation, entry to release).
+  - Leader bar: occupation plus the release delay.
+  - Follower bar: occupation.
+  - Green "Safety Gap: {gap} s (Ventilation Delay: {delay} s)" bar and band.
+  - On FAIL, a red bar and band mark where the follower overlaps the leader's occupation, including the release delay.
+- **Section 13** (`_build_section_tvs`) gains:
+  - the "Single-Train Safety Invariant Verification" paragraph (a VIOLATION text when any row fails);
+  - `TBL_TVS_SAFETY`;
+  - the Gantt chart (`fig_tvs_safety_verification`, placed after the tables).
+- **Static export** (`StaticFigureExporter._fallback_plotly_to_matplotlib`): opt-in hints `trace.meta["mpl_color"]` and `layout.meta["mpl_invert_y"]`. With them, the PDF image keeps the chart's colours (red = violation only) and row order. Charts without the hints are unchanged.
+
+### Results
+- **04_tunnel_tvs FWD:**
+  - TVS_01: leader exit 109.0 s, follower entry 167.0 s, gap 58.0 s ≥ 20.0 s, PASS.
+  - TVS_02: leader exit 201.0 s, follower entry 249.0 s, gap 48.0 s ≥ 20.0 s, PASS. This is the governing zone.
+  - REV mirrors this, with TVS_02 and TVS_01 swapped.
+- **06_multilink_blocks:** TVS_01 gap 122.0 s FWD and 120.0 s REV, against a 15.0 s delay: PASS.
+
+### Physics engine changes
+- None. `multi_train_engine.py`, the TVS controller and the Pass 2 dispatch are unchanged. The runner only copies the controller state into metadata.
+
+### Tests
+- `TestTvsSafetyVerificationV210` in `tests/integration/test_report_integration.py` (7 tests):
+  - table, all PASS, values equal to the controller records, narrative, Gantt traces and HTML (FWD and REV);
+  - negative test: follower artificially moved to 10 s after the leader's exit, giving FAIL and a red overlap (FWD and REV);
+  - `ERR_REPORT_TVS_SAFETY_INCOMPLETE`;
+  - supplementary: follower dispatched only 10 s behind through the unmodified engine is still held, so all rows PASS (FWD and REV).
+
 ## [1.15.6] — 2026-11-16
 
 Headway visualization and speed-profile mask. Patch release (reporting and charts only).
