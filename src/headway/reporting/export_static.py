@@ -127,12 +127,22 @@ class StaticFigureExporter:
                 elif trace_type == "bar":
                     orientation = getattr(trace, "orientation", "v")
                     base = getattr(trace, "base", None)
+                    # v2.1.0: opt-in colour hint (trace.meta["mpl_color"]); traces without it keep
+                    # the matplotlib colour cycle, so existing static charts are unchanged.
+                    hint = trace.meta if isinstance(getattr(trace, "meta", None), dict) else {}
+                    color_kw = {"color": hint["mpl_color"]} if hint.get("mpl_color") else {}
                     if orientation == "h":
-                        ax.barh(y_data, x_data, left=base, label=name, alpha=0.8)
+                        ax.barh(y_data, x_data, left=base, label=name, alpha=0.8, **color_kw)
                     else:
-                        ax.bar(x_data, y_data, bottom=base, label=name, alpha=0.8)
+                        ax.bar(x_data, y_data, bottom=base, label=name, alpha=0.8, **color_kw)
                 elif trace_type == "histogram":
                     ax.hist(x_data, bins=30, label=name, alpha=0.7)
+
+        # v2.1.0: opt-in hint (layout.meta["mpl_invert_y"]) for charts whose Plotly y axis is
+        # reversed (categories top-down); other charts are unchanged.
+        layout_meta = plotly_fig.layout.meta if isinstance(getattr(plotly_fig.layout, "meta", None), dict) else {}
+        if layout_meta.get("mpl_invert_y"):
+            ax.invert_yaxis()
 
         if title_text:
             ax.set_title(title_text, fontsize=12, fontweight="bold", color="#1B365D", loc="left")

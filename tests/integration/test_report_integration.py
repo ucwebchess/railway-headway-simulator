@@ -1847,3 +1847,153 @@ class TestTvsHeadwaySeparationV1155:
         assert ids == [cd[0] for cd in report_fig.data[0].customdata]
         assert fig.data[1].name.endswith(f"[Shifted +{normal_s:.1f}s]")
         assert fig.to_plotly_json() == report_fig.to_plotly_json()
+
+
+class TestTvsSafetyVerificationV210:
+    """v2.1.0: Section 13 single-train safety verification (TBL_TVS_SAFETY, narrative, Gantt)."""
+
+    _CACHE: dict = {}
+
+    @classmethod
+    def _run(cls, direction):
+        if direction not in cls._CACHE:
+            from headway.ui.simulation_runner import SimulationRunner
+
+            proj, _, _ = load_corrected_variant("04_tunnel_tvs")
+            cls._CACHE[direction] = (proj,) + tuple(SimulationRunner.run_simulation_pipeline(proj, running_direction=direction))
+        return cls._CACHE[direction]
+
+    @staticmethod
+    def _safety_table(doc_or_section):
+        sec = doc_or_section.sections[ReportSectionId.TVS_ASSESSMENT] if hasattr(doc_or_section, "sections") else doc_or_section
+        (tbl,) = [t for t in sec.tables if t.table_id == "TBL_TVS_SAFETY"]
+        return tbl
+
+    @pytest.mark.parametrize(
+        "direction, zones, governing",
+        [(RunningDirection.FORWARD, ["TVS_01", "TVS_02"], "TVS_02"), (RunningDirection.REVERSE, ["TVS_02", "TVS_01"], "TVS_01")],
+        ids=["FORWARD", "REVERSE"],
+    )
+    def test_04_section13_safety_table_all_pass(self, direction, zones, governing):
+        _proj, pkg, doc = self._run(direction)
+        sec = doc.sections[ReportSectionId.TVS_ASSESSMENT]
+        tbl = self._safety_table(doc)
+        df = tbl.raw_dataframe
+        assert list(df.columns) == [
+            "TVS ID", "Leader Exit Time (s)", "Follower Entry Time (s)", "Clearance Gap (s)", "Required Delay (s)", "Status",
+        ]
+        assert list(df["TVS ID"]) == zones  # every TVS zone traversed, in route order
+        assert set(df["Status"]) == {"PASS"}
+        assert (df["Clearance Gap (s)"] >= df["Required Delay (s)"]).all()
+
+        # Numbers come from the Pass 2 TVS controller records (the enforcing gate).
+        recs = {(r["tvs_id"], r["train_id"]): r for r in pkg.metadata["tvs_safety_records"]}
+        for _, row in df.iterrows():
+            lead, foll = recs[(row["TVS ID"], "TRN_LEADER")], recs[(row["TVS ID"], "TRN_FOLLOWER")]
+            assert row["Leader Exit Time (s)"] == pytest.approx(lead["rear_clear_time_s"])
+            assert row["Follower Entry Time (s)"] == pytest.approx(foll["front_entry_time_s"])
+            assert row["Clearance Gap (s)"] == pytest.approx(foll["front_entry_time_s"] - lead["rear_clear_time_s"])
+            assert row["Required Delay (s)"] == pytest.approx(20.0)
+            # the follower only entered after the zone was released (exit + delay)
+            assert foll["front_entry_time_s"] >= lead["release_time_s"]
+        assert df.iloc[0].tolist() == [zones[0], 109.0, 167.0, 58.0, 20.0, "PASS"]
+        assert df.iloc[1].tolist() == [zones[1], 201.0, 249.0, 48.0, 20.0, "PASS"]
+
+        # Narrative paragraph (above the tables) for the governing zone.
+        expected = (
+            "Single-Train Safety Invariant Verification: The simulation strictly enforced the single-train rule. "
+            f"The follower train entered {governing} at 249.0 s, which is 48.0 s after the leader train exited. "
+            "This clearance gap exceeds the required ventilation delay of 20.0 s."
+        )
+        assert expected in sec.narrative_paragraphs
+
+        # Gantt chart bound to Section 13 (below the tables).
+        assert "fig_tvs_safety_verification" in sec.post_table_figure_keys
+        fig = doc.figures_data["fig_tvs_safety_verification"]
+        names = [t.name for t in fig.data]
+        assert any(n.startswith("Leader Train") for n in names)
+        assert any(n.startswith("Follower Train") for n in names)
+        assert f"Safety Gap: 48.0 s (Ventilation Delay: 20.0 s)" in names
+        assert governing in fig.layout.title.text
+        assert not any("VIOLATION" in n for n in names)
+        assert not any(t.marker.color == "#C62828" for t in fig.data)
+
+        page = HtmlReportRenderer.render(doc, embed_interactive_plotly=False)
+        assert "TVS Single-Train Safety Verification (Leader Exit vs Follower Entry)" in page
+        assert "Single-Train Safety Invariant Verification" in page
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_04_artificial_early_follower_shows_fail_and_red_overlap(self, direction):
+        """Negative test: the follower is artificially moved to 10 s after the leader's exit of the
+        governing zone (the engine never allows this; the records are edited after the run)."""
+        import copy
+
+        from headway.reporting.charts_tvs import VIOLATION_BAND
+
+        proj, pkg, doc = self._run(direction)
+        governing = "TVS_02" if direction == RunningDirection.FORWARD else "TVS_01"
+        pkg = copy.copy(pkg)
+        pkg.metadata = dict(pkg.metadata)
+        recs = copy.deepcopy(pkg.metadata["tvs_safety_records"])
+        lead = next(r for r in recs if r["tvs_id"] == governing and r["train_id"] == "TRN_LEADER")
+        foll = next(r for r in recs if r["tvs_id"] == governing and r["train_id"] == "TRN_FOLLOWER")
+        dur = foll["rear_clear_time_s"] - foll["front_entry_time_s"]
+        foll["front_entry_time_s"] = lead["rear_clear_time_s"] + 10.0
+        foll["rear_clear_time_s"] = foll["front_entry_time_s"] + dur
+        pkg.metadata["tvs_safety_records"] = recs
+
+        figures: dict = {}
+        sec = ReportAssembler._build_section_tvs(pkg, direction, figures, project=proj)
+        df = self._safety_table(sec).raw_dataframe
+        row = df[df["TVS ID"] == governing].iloc[0]
+        assert row["Clearance Gap (s)"] == pytest.approx(10.0)
+        assert row["Status"] == "FAIL"
+        assert set(df[df["TVS ID"] != governing]["Status"]) == {"PASS"}
+
+        fig = figures["fig_tvs_safety_verification"]
+        (red,) = [t for t in fig.data if "VIOLATION" in (t.name or "")]
+        assert red.marker.color == "#C62828"
+        assert red.base[0] == pytest.approx(lead["rear_clear_time_s"] + 10.0)  # follower entry
+        assert red.x[0] == pytest.approx(10.0)  # overlap with the leader's 20 s release delay
+        assert any(s.fillcolor == VIOLATION_BAND for s in fig.layout.shapes)
+        assert any("Leader" in t.name for t in fig.data) and any("Follower" in t.name for t in fig.data)
+        assert any(a.text.startswith("<b>FAIL</b>") for a in fig.layout.annotations)
+
+        para = [p for p in sec.narrative_paragraphs if p.startswith("Single-Train Safety Invariant Verification")]
+        assert len(para) == 1 and "VIOLATION" in para[0] and "strictly enforced" not in para[0]
+        assert f"{governing}: follower entered at" in para[0]
+
+    def test_safety_rows_raise_when_follower_entry_missing(self):
+        from headway.reporting.tables import tvs_safety_rows
+
+        recs = [
+            {"tvs_id": "TVS_X", "train_id": "TRN_LEADER", "front_entry_time_s": 10.0, "rear_clear_time_s": 50.0,
+             "release_time_s": 70.0, "release_delay_s": 20.0},
+        ]
+        with pytest.raises(ReportingError, match="ERR_REPORT_TVS_SAFETY_INCOMPLETE"):
+            tvs_safety_rows(recs)
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_04_follower_dispatched_10s_behind_is_still_held_by_the_engine(self, direction, monkeypatch):
+        """Supplementary: Pass 2 with the follower dispatched only 10 s behind the leader (unmodified
+        engine). The signalling and the TVS gate keep the follower out of each zone until it is
+        released, so every row still PASSes."""
+        from headway.ui.simulation_runner import SimulationRunner
+
+        orig = SimulationRunner._run_multitrain_simulation.__func__
+
+        def early(cls, *a, **k):
+            if k.get("required_hw_s") is not None:
+                k["required_hw_s"] = 10.0
+            return orig(cls, *a, **k)
+
+        monkeypatch.setattr(SimulationRunner, "_run_multitrain_simulation", classmethod(early))
+        proj, _, _ = load_corrected_variant("04_tunnel_tvs")
+        pkg, doc = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction)
+        df = self._safety_table(doc).raw_dataframe
+        assert len(df) == 2 and set(df["Status"]) == {"PASS"}
+        recs = {(r["tvs_id"], r["train_id"]): r for r in pkg.metadata["tvs_safety_records"]}
+        for tvs in df["TVS ID"]:
+            assert recs[(tvs, "TRN_FOLLOWER")]["front_entry_time_s"] >= recs[(tvs, "TRN_LEADER")]["release_time_s"]
+        # closer than the 140 s dispatch run, but still >= the 20 s delay
+        assert df["Clearance Gap (s)"].max() < 58.0

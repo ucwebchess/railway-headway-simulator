@@ -744,6 +744,133 @@ def create_tvs_assessment_table(
     )
 
 
+TVS_SAFETY_LEADER_ID = "TRN_LEADER"
+TVS_SAFETY_FOLLOWER_ID = "TRN_FOLLOWER"
+TVS_SAFETY_COLUMNS = [
+    "TVS ID",
+    "Leader Exit Time (s)",
+    "Follower Entry Time (s)",
+    "Clearance Gap (s)",
+    "Required Delay (s)",
+    "Status",
+]
+
+
+def tvs_safety_rows(
+    tvs_safety_records: Sequence[Dict[str, Any]],
+    leader_id: str = TVS_SAFETY_LEADER_ID,
+    follower_id: str = TVS_SAFETY_FOLLOWER_ID,
+) -> List[Dict[str, Any]]:
+    """v2.1.0: leader/follower TVS clearance per zone from the Pass 2 TVS controller records.
+
+    Definitions (one row per TVS zone that the trains traverse, in leader entry order):
+
+    - Leader Exit Time = the leader's rear clearance of the zone (physical exit). The TVS release
+      timer of ``Required Delay`` seconds starts at this time; the zone is released at
+      ``leader_release_time_s`` (exit + delay).
+    - Follower Entry Time = the follower front's entry into the zone.
+    - Clearance Gap = Follower Entry - Leader Exit.
+    - Status = PASS if Gap >= Required Delay, FAIL otherwise.
+
+    A zone entered by one train but without the other train's entry/clearance cannot be verified
+    and raises ``ERR_REPORT_TVS_SAFETY_INCOMPLETE``.
+    """
+    from headway.core.exceptions import ReportingError
+
+    by_zone: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for rec in tvs_safety_records or []:
+        if rec.get("front_entry_time_s") is None:
+            continue  # requested / authorised but never entered
+        by_zone.setdefault(str(rec["tvs_id"]), {})[str(rec["train_id"])] = rec
+
+    rows: List[Dict[str, Any]] = []
+    for tvs_id, trains in by_zone.items():
+        lead, foll = trains.get(leader_id), trains.get(follower_id)
+        if lead is None or foll is None or lead.get("rear_clear_time_s") is None or lead.get("release_delay_s") is None:
+            raise ReportingError(
+                f"ERR_REPORT_TVS_SAFETY_INCOMPLETE: TVS '{tvs_id}' cannot be verified - leader exit or follower "
+                f"entry missing in the Pass 2 TVS records (trains: {sorted(trains)}).",
+                error_code="ERR_REPORT_TVS_SAFETY_INCOMPLETE",
+            )
+        lead_entry = float(lead["front_entry_time_s"])
+        lead_exit = float(lead["rear_clear_time_s"])
+        delay = float(lead["release_delay_s"])
+        lead_release = float(lead["release_time_s"]) if lead.get("release_time_s") is not None else lead_exit + delay
+        foll_entry = float(foll["front_entry_time_s"])
+        foll_exit = float(foll["rear_clear_time_s"]) if foll.get("rear_clear_time_s") is not None else None
+        gap = round(foll_entry - lead_exit, 6)
+        rows.append({
+            "tvs_id": tvs_id,
+            "leader_entry_time_s": lead_entry,
+            "leader_exit_time_s": lead_exit,
+            "leader_release_time_s": lead_release,
+            "follower_entry_time_s": foll_entry,
+            "follower_exit_time_s": foll_exit,
+            "clearance_gap_s": gap,
+            "required_delay_s": delay,
+            "status": "PASS" if gap >= delay - 1e-6 else "FAIL",
+        })
+    rows.sort(key=lambda r: (r["leader_entry_time_s"], r["tvs_id"]))
+    return rows
+
+
+def governing_tvs_safety_row(rows: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """v2.1.0: the governing TVS zone = longest leader occupation (entry to release); first on ties."""
+    if not rows:
+        return None
+    return max(rows, key=lambda r: r["leader_release_time_s"] - r["leader_entry_time_s"])
+
+
+def create_tvs_safety_table(
+    tvs_safety: Sequence[Dict[str, Any]],
+    running_direction: RunningDirection = RunningDirection.FORWARD,
+) -> EngineeringTable:
+    """v2.1.0: TVS Single-Train Safety Verification table (``TBL_TVS_SAFETY``).
+
+    ``tvs_safety`` is either the rows of :func:`tvs_safety_rows` or the raw
+    ``metadata["tvs_safety_records"]``. Columns: TVS ID, Leader Exit Time (s), Follower Entry Time (s),
+    Clearance Gap (s) (= Follower Entry - Leader Exit), Required Delay (s), Status (PASS if
+    Gap >= Required Delay, FAIL otherwise).
+    """
+    rows = list(tvs_safety or [])
+    if rows and "clearance_gap_s" not in rows[0]:
+        rows = tvs_safety_rows(rows)
+
+    raw_rows, formatted_rows = [], []
+    for r in rows:
+        raw_rows.append({
+            "TVS ID": r["tvs_id"],
+            "Leader Exit Time (s)": round(r["leader_exit_time_s"], 2),
+            "Follower Entry Time (s)": round(r["follower_entry_time_s"], 2),
+            "Clearance Gap (s)": round(r["clearance_gap_s"], 2),
+            "Required Delay (s)": round(r["required_delay_s"], 2),
+            "Status": r["status"],
+        })
+        formatted_rows.append({
+            "TVS ID": r["tvs_id"],
+            "Leader Exit Time (s)": f"{r['leader_exit_time_s']:.1f}",
+            "Follower Entry Time (s)": f"{r['follower_entry_time_s']:.1f}",
+            "Clearance Gap (s)": f"{r['clearance_gap_s']:.1f}",
+            "Required Delay (s)": f"{r['required_delay_s']:.1f}",
+            "Status": r["status"],
+        })
+    cols = TVS_SAFETY_COLUMNS
+    return EngineeringTable(
+        table_id="TBL_TVS_SAFETY",
+        title="TVS Single-Train Safety Verification (Leader Exit vs Follower Entry)",
+        raw_dataframe=pd.DataFrame(raw_rows, columns=cols),
+        formatted_dataframe=pd.DataFrame(formatted_rows, columns=cols),
+        running_direction=running_direction,
+        metadata={
+            "footnote": (
+                "Source: Pass 2 TVS controller (the gate that enforces the single-train rule). Leader Exit = leader "
+                "rear clears the zone; Clearance Gap = Follower Entry - Leader Exit; PASS if Clearance Gap >= "
+                "Required Delay (the TVS post-clearance ventilation/release delay)."
+            )
+        },
+    )
+
+
 def create_tvs_capacity_table(
     tvs_headway_s: Optional[float] = None,
     signalling_headway_s: Optional[float] = None,

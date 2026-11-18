@@ -61,6 +61,7 @@ from headway.reporting.charts_stochastic import (
 from headway.reporting.charts_tvs import (
     create_tvs_comparison_figure,
     create_tvs_occupation_figure,
+    create_tvs_safety_verification_figure,
 )
 from headway.reporting.recommendations import RecommendationEngine
 from headway.reporting.report_config import ReportConfig, TEMPLATE_SECTIONS
@@ -94,6 +95,9 @@ from headway.reporting.tables import (
     create_station_stopping_table,
     create_stochastic_headway_table,
     create_tvs_assessment_table,
+    create_tvs_safety_table,
+    governing_tvs_safety_row,
+    tvs_safety_rows,
     create_tvs_capacity_table,
 )
 
@@ -2310,6 +2314,8 @@ class ReportAssembler:
         narrative_paras: List[str] = []
         callout_boxes: List[Dict[str, str]] = []
         tvs_tables: List[EngineeringTable] = []
+        safety_fig_key = "fig_tvs_safety_verification"
+        post_table_figs: List[str] = []
 
         if is_app:
             num_zones = len(tvs_data)
@@ -2419,6 +2425,18 @@ class ReportAssembler:
                     running_direction=direction,
                 )
             )
+
+            # v2.1.0: Single-train safety verification from the Pass 2 TVS controller records
+            # (leader exit vs follower entry per zone; table, narrative and comparative Gantt).
+            if "tvs_safety_records" in meta:
+                safety_rows = tvs_safety_rows(meta.get("tvs_safety_records") or [])
+                if safety_rows:
+                    narrative_paras.append(cls._tvs_safety_narrative(safety_rows))
+                    tvs_tables.append(create_tvs_safety_table(safety_rows, running_direction=direction))
+                    figures_data[safety_fig_key] = create_tvs_safety_verification_figure(
+                        governing_tvs_safety_row(safety_rows), running_direction=direction
+                    )
+                    post_table_figs.append(safety_fig_key)
         else:
             narrative_paras = [
                 "Evaluates emergency tunnel ventilation zone restrictions enforcing the single-train rule invariant. "
@@ -2439,6 +2457,33 @@ class ReportAssembler:
             callout_boxes=callout_boxes,
             tables=tvs_tables,
             figure_keys=[fig_key] if is_app else [],
+            post_table_figure_keys=post_table_figs,
+        )
+
+    @staticmethod
+    def _tvs_safety_narrative(rows: Sequence[Dict[str, Any]]) -> str:
+        """v2.1.0: Section 13 single-train safety invariant paragraph (governing zone, or the failures)."""
+        failed = [r for r in rows if r["status"] != "PASS"]
+        if not failed:
+            gov = governing_tvs_safety_row(rows)
+            gap, delay = gov["clearance_gap_s"], gov["required_delay_s"]
+            relation = "exceeds" if gap > delay + 1e-6 else "meets"
+            return (
+                "Single-Train Safety Invariant Verification: The simulation strictly enforced the single-train rule. "
+                f"The follower train entered {gov['tvs_id']} at {gov['follower_entry_time_s']:.1f} s, which is "
+                f"{gap:.1f} s after the leader train exited. This clearance gap {relation} the required ventilation "
+                f"delay of {delay:.1f} s."
+            )
+        details = "; ".join(
+            f"{r['tvs_id']}: follower entered at {r['follower_entry_time_s']:.1f} s, clearance gap "
+            f"{r['clearance_gap_s']:.1f} s after the leader exited at {r['leader_exit_time_s']:.1f} s, "
+            f"required ventilation delay {r['required_delay_s']:.1f} s"
+            for r in failed
+        )
+        return (
+            "Single-Train Safety Invariant Verification: VIOLATION. The single-train rule was NOT satisfied in "
+            f"{len(failed)} of {len(rows)} TVS zone(s) ({details}). The clearance gap is shorter than the required "
+            "ventilation delay (status FAIL)."
         )
 
     @classmethod

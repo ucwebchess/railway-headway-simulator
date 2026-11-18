@@ -181,3 +181,108 @@ def create_tvs_comparison_figure(
     fig.update_layout(layout)
     fig.update_yaxes(range=[0, max(values) * 1.25])
     return fig
+
+
+SAFETY_GAP_FILL = "rgba(46, 125, 50, 0.35)"       # translucent SUCCESS_GREEN
+SAFETY_GAP_BAND = "rgba(46, 125, 50, 0.10)"
+VIOLATION_BAND = "rgba(198, 40, 40, 0.18)"
+
+
+def create_tvs_safety_verification_figure(
+    safety_row: Optional[Dict[str, Any]],
+    running_direction: RunningDirection = RunningDirection.FORWARD,
+    leader_label: str = "TRN_LEADER",
+    follower_label: str = "TRN_FOLLOWER",
+) -> go.Figure:
+    """v2.1.0: comparative leader/follower Gantt chart for the governing TVS zone.
+
+    ``safety_row`` is one row of ``tables.tvs_safety_rows`` (the governing zone). Bars:
+
+    - Leader Train (blue): front entry -> rear clearance (solid), then the post-clearance ventilation
+      release delay (rear clearance -> rear clearance + Required Delay), i.e. the leader's
+      occupation of the zone including the release delay;
+    - Follower Train (teal): front entry -> rear clearance (solid);
+    - Safety Gap (green, only when the gap is positive): leader exit -> follower entry, labelled
+      "Safety Gap: {gap} s (Ventilation Delay: {delay} s)";
+    - Violation (red): when the row FAILs (follower entry before leader exit + Required Delay), the
+      part of the follower's bar that overlaps the leader's occupation incl. the release delay.
+
+    The gap and the violation are real bar traces (they also appear in the static matplotlib
+    export); the shaded vertical bands are layout shapes for the interactive chart.
+    """
+    fig = go.Figure()
+    tvs_id = (safety_row or {}).get("tvs_id", "TVS")
+    title = f"TVS Single-Train Safety Verification: Governing Zone {tvs_id}"
+    y_lead = f"Leader Train ({leader_label})"
+    y_gap = "Safety Gap"
+    y_foll = f"Follower Train ({follower_label})"
+
+    if safety_row:
+        l_in = float(safety_row["leader_entry_time_s"])
+        l_out = float(safety_row["leader_exit_time_s"])
+        delay = float(safety_row["required_delay_s"])
+        l_rel = l_out + delay
+        f_in = float(safety_row["follower_entry_time_s"])
+        f_out = safety_row.get("follower_exit_time_s")
+        f_out = float(f_out) if f_out is not None else f_in
+        gap = float(safety_row["clearance_gap_s"])
+        failed = safety_row.get("status") == "FAIL"
+
+        def _bar(name, y, base, dur, color, text=None, opacity=1.0, line_color=None, mpl_color=None):
+            fig.add_trace(go.Bar(
+                meta={"mpl_color": mpl_color or color},
+                name=name, y=[y], x=[round(max(0.0, dur), 3)], base=[round(base, 3)], orientation="h",
+                marker=dict(color=color, line=dict(color=line_color or color, width=1)), opacity=opacity,
+                text=[text] if text else None, textposition="inside" if text else None,
+                insidetextanchor="middle" if text else None,
+                hovertemplate=f"<b>{name}</b><br>From %{{base:.1f}} s, duration %{{x:.1f}} s<extra></extra>",
+            ))
+
+        _bar(f"Leader Train: {tvs_id} occupation (entry {l_in:.1f} s to exit {l_out:.1f} s)",
+             y_lead, l_in, l_out - l_in, ChartColors.LEADER_TRAIN)
+        _bar(f"Leader Train: ventilation release delay ({delay:.1f} s, released {l_rel:.1f} s)",
+             y_lead, l_out, delay, ChartColors.COMPONENT_SETUP)
+
+        # Traces are added in row order (Leader, Safety Gap, Follower) so the static matplotlib
+        # export, which orders categories by first appearance, matches the interactive chart.
+        # Red is reserved for a violation; the follower is drawn in teal.
+        gap_label = f"Safety Gap: {gap:.1f} s (Ventilation Delay: {delay:.1f} s)"
+        if gap > 0:
+            _bar(gap_label, y_gap, l_out, gap, SAFETY_GAP_FILL, text=gap_label,
+                 line_color=ChartColors.SUCCESS_GREEN, mpl_color=ChartColors.COMPONENT_RUNNING)
+            fig.add_vrect(x0=l_out, x1=f_in, fillcolor=SAFETY_GAP_BAND, line_width=0, layer="below")
+
+        _bar(f"Follower Train: {tvs_id} occupation (entry {f_in:.1f} s to exit {f_out:.1f} s)",
+             y_foll, f_in, f_out - f_in, ChartColors.ACCENT_TEAL)
+
+        if failed:
+            ov_end = max(f_in, min(l_rel, f_out if f_out > f_in else l_rel))
+            ov = ov_end - f_in
+            _bar(f"TVS VIOLATION: Follower overlaps Leader occupation by {ov:.1f} s",
+                 y_foll, f_in, ov, ChartColors.CRITICAL_RED, text=f"VIOLATION {ov:.1f} s",
+                 line_color=ChartColors.CONTROLLING_BORDER)
+            fig.add_vrect(x0=f_in, x1=ov_end, fillcolor=VIOLATION_BAND, line_width=0, layer="below")
+
+        verdict = dict(
+            xref="paper", yref="paper", x=0.0, y=1.0, xanchor="left", yanchor="bottom", showarrow=False,
+            text=(f"<b>{'FAIL' if failed else 'PASS'}</b>: follower entry {f_in:.1f} s; leader exit {l_out:.1f} s; "
+                  f"{gap_label}"),
+            font=dict(size=11, color=ChartColors.CRITICAL_RED if failed else ChartColors.SUCCESS_GREEN),
+        )
+    else:
+        verdict = None
+
+    layout = get_plotly_layout(
+        title=title,
+        xaxis_title="Simulation Time (s)",
+        yaxis_title="Train",
+        running_direction=running_direction,
+        barmode="overlay",
+        height=420,
+    )
+    fig.update_layout(layout)
+    fig.update_layout(meta={"mpl_invert_y": True})
+    fig.update_yaxes(categoryorder="array", categoryarray=[y_lead, y_gap, y_foll], autorange="reversed")
+    if verdict:
+        fig.add_annotation(**verdict)
+    return fig
