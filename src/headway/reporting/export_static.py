@@ -118,12 +118,16 @@ class StaticFigureExporter:
             if x_data is not None and y_data is not None:
                 if trace_type in ("scatter", "scattergl"):
                     mode = getattr(trace, "mode", "lines")
+                    # v2.2.0: opt-in colour hint (trace.meta["mpl_color"]) for lines; traces without
+                    # it keep the matplotlib colour cycle (existing static charts unchanged).
+                    s_hint = trace.meta if isinstance(getattr(trace, "meta", None), dict) else {}
+                    s_color = {"color": s_hint["mpl_color"]} if s_hint.get("mpl_color") else {}
                     if "lines" in mode and "markers" in mode:
-                        ax.plot(x_data, y_data, marker="o", label=name)
+                        ax.plot(x_data, y_data, marker="o", label=name, **s_color)
                     elif "markers" in mode:
-                        ax.scatter(x_data, y_data, label=name)
+                        ax.scatter(x_data, y_data, label=name, **s_color)
                     else:
-                        ax.plot(x_data, y_data, label=name)
+                        ax.plot(x_data, y_data, label=name, **s_color)
                 elif trace_type == "bar":
                     orientation = getattr(trace, "orientation", "v")
                     base = getattr(trace, "base", None)

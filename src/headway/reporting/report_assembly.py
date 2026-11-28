@@ -1271,12 +1271,21 @@ class ReportAssembler:
                 or primary_hw.follower_service_id
                 or "TRN_FOLLOWER"
             )
+            # v2.2.0: optional time-space trajectory overlay (checkbox, default off). Missing
+            # trajectories (e.g. synthetic packages) are passed as None and simply not drawn.
+            leader_traj = follower_traj = None
+            if meta.get("show_stairway_trajectories"):
+                trajs = package.trajectories or {}
+                leader_traj = trajs.get("TRN_LEADER")
+                follower_traj = trajs.get("TRN_FOLLOWER")
             figures_data[fig_key] = create_blocking_stairway_figure(
                 primary_hw,
                 metadata=package.metadata,
                 blocking_intervals=intervals,
                 leader_label_id=leader_lbl,
                 follower_label_id=follower_lbl,
+                leader_traj=leader_traj,
+                follower_traj=follower_traj,
             )
 
         return ReportSection(

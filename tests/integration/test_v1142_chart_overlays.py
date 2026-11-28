@@ -155,4 +155,9 @@ def test_ui_checkboxes_default_off_and_wired():
     assert results["export_accel_csv_btn"].value == "Export Acceleration Phases CSV (.csv)"
     dependencies = demo.get_config_file()["dependencies"]
     run = next(d for d in dependencies if d["targets"] == [(components["btn_run_simulation"]._id, "click")])
-    assert run["inputs"][-5:] == [components[k]._id for k in keys + ["hide_profile_outside_stations"]]
+    # v2.2.0: the stairway trajectory-overlay checkbox follows (default off).
+    assert components["show_stairway_trajectories"].value is False
+    assert components["show_stairway_trajectories"].label == "Overlay Train Trajectories on Stairway Chart"
+    assert run["inputs"][-6:] == [
+        components[k]._id for k in keys + ["hide_profile_outside_stations", "show_stairway_trajectories"]
+    ]

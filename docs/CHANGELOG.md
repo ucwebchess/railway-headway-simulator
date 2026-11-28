@@ -34,6 +34,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.0] — 2026-11-28
+
+Optional train trajectories on the blocking-time stairway. Minor release (visual chart enhancement only). The leader and follower time-space lines can be drawn over the blocking stairs, in the style of OpenTrack.
+
+### Added
+- **Simulation input checkbox** "Overlay Train Trajectories on Stairway Chart" (`ui/tab_simulation.py`). It is **off by default** and is passed to `SimulationRunner.run_simulation_pipeline(show_stairway_trajectories=...)`, which stores it in `package.metadata["show_stairway_trajectories"]`.
+- **`create_blocking_stairway_figure(..., leader_traj=None, follower_traj=None)`** (`reporting/charts_blocking.py`) takes optional `TrainTrajectory` parameters. When given, it draws them as `go.Scatter` line traces on top of the bars:
+  - X = route distance (km), Y = time (s), one point per raw trajectory sample.
+  - Names "Leader Train (Trajectory)" (solid dark blue #1B365D) and "Follower Train (Trajectory)" (solid dark red #B71C1C).
+  - X uses the stairway's route-relative frame from the run origin; REVERSE fronts are converted with `L − front`. Y is the simulated time, so the follower line already carries its dispatch offset.
+- **Report Section "Relative Blocking-Time Stairway"** (`_build_section_blocking_stairway`) and the Results-tab stairway pass `package.trajectories["TRN_LEADER"/"TRN_FOLLOWER"]` when the flag is set.
+
+### Changed
+- `export_static` (matplotlib fallback) honours `meta["mpl_color"]` on scatter and line traces, so the static PNG keeps the trajectory colours.
+
+### Notes
+- If the flag is on but trajectories are missing or empty, the lines are skipped without error.
+- With the flag off, the stairway is unchanged: byte-identical to `tests/fixtures/v1142_chart_hashes.json`.
+- No physics engine or simulation data changes.
+- Tests: `TestStairwayTrajectoryOverlayV220` (default off, ON in FWD/REV with point count = raw sample count, the Results tab matching the report, and the graceful skip). The UI wiring test now also covers the new checkbox.
+
+---
+
 ## [2.1.0] — 2026-11-18
 
 TVS single-train safety verification in Section 13. Minor release (new reporting verification). This release proves, from the simulation's own enforcement records, that the follower train stays outside a TVS zone until the leader has left it and the ventilation release delay has elapsed.

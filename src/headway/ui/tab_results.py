@@ -238,7 +238,18 @@ def create_results_tab() -> Dict[str, Any]:
         )
 
         primary_hw = next(iter(pkg.headway_results.values()), None)
-        fig_stair = create_blocking_stairway_figure(primary_hw, metadata=pkg.metadata) if primary_hw else empty_fig
+        # v2.2.0: same optional trajectory overlay as the report stairway.
+        _trajs = (pkg.trajectories or {}) if (pkg.metadata or {}).get("show_stairway_trajectories") else {}
+        fig_stair = (
+            create_blocking_stairway_figure(
+                primary_hw,
+                metadata=pkg.metadata,
+                leader_traj=_trajs.get("TRN_LEADER"),
+                follower_traj=_trajs.get("TRN_FOLLOWER"),
+            )
+            if primary_hw
+            else empty_fig
+        )
         fig_seven = create_seven_component_figure(pkg.blocking_intervals, running_direction=direction) if pkg.blocking_intervals else empty_fig
 
         # Conflicts table
