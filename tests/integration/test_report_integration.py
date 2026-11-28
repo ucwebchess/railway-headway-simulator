@@ -1997,3 +1997,95 @@ class TestTvsSafetyVerificationV210:
             assert recs[(tvs, "TRN_FOLLOWER")]["front_entry_time_s"] >= recs[(tvs, "TRN_LEADER")]["release_time_s"]
         # closer than the 140 s dispatch run, but still >= the 20 s delay
         assert df["Clearance Gap (s)"].max() < 58.0
+
+
+class TestStairwayTrajectoryOverlayV220:
+    """v2.2.0: optional time-space trajectory lines on the blocking stairway (default off)."""
+
+    _CACHE: dict = {}
+    _NAMES = ("Leader Train (Trajectory)", "Follower Train (Trajectory)")
+
+    @classmethod
+    def _run(cls, example, direction, flag):
+        key = (example, direction, flag)
+        if key not in cls._CACHE:
+            from headway.ui.simulation_runner import SimulationRunner
+
+            proj, _, _ = load_corrected_variant(example)
+            cls._CACHE[key] = SimulationRunner.run_simulation_pipeline(
+                proj, running_direction=direction, show_stairway_trajectories=flag
+            )
+        return cls._CACHE[key]
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_stairway_default_no_trajectories(self, direction):
+        from headway.ui.simulation_runner import SimulationRunner
+
+        pkg, doc = self._run("07_hsr_140km", direction, False)
+        assert pkg.metadata["show_stairway_trajectories"] is False
+        fig = doc.figures_data["fig_blocking_stairway"]
+        names = [t.name for t in fig.data]
+        assert "Leader Train (Trajectory)" not in names and "Follower Train (Trajectory)" not in names
+        assert [t.type for t in fig.data] == ["bar", "bar"]
+        # The default (no keyword) is off and gives the identical figure.
+        proj, _, _ = load_corrected_variant("07_hsr_140km")
+        pkg_d, doc_d = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction)
+        assert pkg_d.metadata["show_stairway_trajectories"] is False
+        assert doc_d.figures_data["fig_blocking_stairway"].to_plotly_json() == fig.to_plotly_json()
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_stairway_with_trajectories(self, direction):
+        pkg, doc = self._run("07_hsr_140km", direction, True)
+        assert pkg.metadata["show_stairway_trajectories"] is True
+        fig = doc.figures_data["fig_blocking_stairway"]
+        names = [t.name for t in fig.data]
+        assert names[2:] == list(self._NAMES)  # drawn after (on top of) the two stairway bar traces
+        assert [t.type for t in fig.data[:2]] == ["bar", "bar"]
+        off = self._run("07_hsr_140km", direction, False)[1].figures_data["fig_blocking_stairway"]
+        assert [t.to_plotly_json() for t in fig.data[:2]] == [t.to_plotly_json() for t in off.data]
+
+        for trace, tid, color in zip(fig.data[2:], ("TRN_LEADER", "TRN_FOLLOWER"), ("#1B365D", "#B71C1C")):
+            raw = pkg.trajectories[tid].samples
+            assert trace.type == "scatter" and trace.mode == "lines"
+            assert trace.line.color == color and trace.line.dash == "solid"
+            # one point per raw trajectory sample, at the simulated times
+            assert len(trace.x) == len(trace.y) == len(raw)
+            assert list(trace.y) == [round(float(smp.time_s), 3) for smp in raw]
+            # stairway frame: route-relative distance from the run origin (REVERSE converted), so
+            # the line runs from the origin to the route end in both directions
+            assert trace.x[0] == pytest.approx(0.0, abs=0.01)
+            assert trace.x[-1] == pytest.approx(140.0, abs=0.01)
+            assert all(b >= a - 1e-9 for a, b in zip(trace.x, trace.x[1:]))
+
+        # Every block midpoint is crossed inside the train's own stairs (07: dispatch = normal H).
+        for bar, line in ((fig.data[0], fig.data[2]), (fig.data[1], fig.data[3])):
+            for x0, w, base, dur in zip(bar.x, bar.width, bar.base, bar.y):
+                t = next(y for x, y in zip(line.x, line.y) if x >= x0 + w / 2.0)
+                assert base <= t <= base + dur
+
+    def test_results_tab_stairway_matches_report_with_trajectories(self):
+        from headway.reporting.charts_blocking import create_blocking_stairway_figure
+
+        pkg, doc = self._run("07_hsr_140km", RunningDirection.FORWARD, True)
+        primary_hw = next(iter(pkg.headway_results.values()))
+        trajs = pkg.trajectories
+        ui = create_blocking_stairway_figure(
+            primary_hw, metadata=pkg.metadata,
+            leader_traj=trajs.get("TRN_LEADER"), follower_traj=trajs.get("TRN_FOLLOWER"),
+        )
+        assert ui.to_plotly_json() == doc.figures_data["fig_blocking_stairway"].to_plotly_json()
+
+    def test_flag_on_without_trajectories_is_skipped_gracefully(self):
+        import copy
+
+        pkg, doc = self._run("07_hsr_140km", RunningDirection.FORWARD, True)
+        synthetic = copy.copy(pkg)
+        synthetic.trajectories = {}
+        primary_hw = next(iter(pkg.headway_results.values()))
+        figures: dict = {}
+        sec = ReportAssembler._build_section_blocking_stairway(synthetic, primary_hw, RunningDirection.FORWARD, figures)
+        assert sec.is_applicable
+        fig = figures["fig_blocking_stairway"]
+        assert not any(t.name in self._NAMES for t in fig.data)
+        off = self._run("07_hsr_140km", RunningDirection.FORWARD, False)[1].figures_data["fig_blocking_stairway"]
+        assert fig.to_plotly_json() == off.to_plotly_json()

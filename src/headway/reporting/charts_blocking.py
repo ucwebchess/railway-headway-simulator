@@ -25,6 +25,30 @@ from headway.reporting.chart_theme import (
 from headway.reporting.charts_capacity import create_block_sensitivity_figure
 from headway.reporting.chart_overlays import TVS_FILL, add_tvs_overlay, add_station_overlay, apply_chart_overlays
 from headway.reporting.visualization_adapters import VisualizationAdapter
+from headway.simulation.trajectory import TrainTrajectory
+
+
+def _trajectory_route_xy(
+    traj: Optional[TrainTrajectory], route_length_m: Optional[float] = None
+) -> Optional[tuple]:
+    """v2.2.0: (x km, y s) of the train front for every trajectory sample, in the stairway frame.
+
+    The stairway x axis is the route-relative distance from the run origin. FORWARD trajectories
+    are already in that frame; REVERSE trajectories are exported on the forward axis (front
+    decreasing), so they are converted with ``s_run = L - front``. Returns ``None`` when there is
+    no trajectory or it has no samples (the overlay is then skipped). Simulation data is not changed.
+    """
+    samples = getattr(traj, "samples", None) if traj is not None else None
+    if not samples:
+        return None
+    fronts = [float(smp.front_distance_m) for smp in samples]
+    decreasing = len(fronts) >= 2 and fronts[-1] < fronts[0] - 1e-6
+    if decreasing:
+        total = float(route_length_m) if route_length_m else max(fronts)
+        fronts = [total - f for f in fronts]
+    xs = [round(f / 1000.0, 4) for f in fronts]
+    ys = [round(float(smp.time_s), 3) for smp in samples]
+    return xs, ys
 
 
 def create_blocking_stairway_figure(
@@ -34,8 +58,16 @@ def create_blocking_stairway_figure(
     leader_label_id: Optional[str] = None,
     follower_label_id: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
+    leader_traj: Optional[TrainTrajectory] = None,
+    follower_traj: Optional[TrainTrajectory] = None,
 ) -> go.Figure:
     """P13-BTS-001 to 007 & Task 1: Generate UIC 406 continuous blocking stairway along physical distance (km) with inverted time axis.
+
+    v2.2.0: optional time-space trajectory overlay (OpenTrack style). When ``leader_traj`` and/or
+    ``follower_traj`` are given, their train-front positions are drawn as lines on top of the
+    stairs ("Leader Train (Trajectory)" dark blue, "Follower Train (Trajectory)" dark red), one
+    point per trajectory sample, at the simulated times. With both ``None`` (default) the figure
+    is unchanged.
 
     DEF-17 / v1.10.2: Trace legend labels must reflect the actual service pattern or train
     identity. Labels resolve in the order: explicit label argument -> headway result service
@@ -272,6 +304,27 @@ def create_blocking_stairway_figure(
                 line=dict(width=0),
                 layer="below",
             )
+
+    # v2.2.0: optional trajectory overlay, drawn after (on top of) the stairway bars.
+    route_len_m = (metadata or {}).get("route_length_m")
+    for traj, name, color in (
+        (leader_traj, "Leader Train (Trajectory)", ChartColors.PRIMARY_NAVY),
+        (follower_traj, "Follower Train (Trajectory)", ChartColors.CONTROLLING_BORDER),
+    ):
+        xy = _trajectory_route_xy(traj, route_len_m)
+        if xy is None:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                name=name,
+                x=xy[0],
+                y=xy[1],
+                mode="lines",
+                line=dict(color=color, width=2.0, dash="solid"),
+                meta={"mpl_color": color},
+                hovertemplate=f"<b>{name}</b><br>Front: %{{x:.3f}} km<br>Time: %{{y:.1f}} s<extra></extra>",
+            )
+        )
 
     # Annotate critical headway shift
     bn_desc = headway_result.controlling_bottleneck_description
