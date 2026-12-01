@@ -2089,3 +2089,117 @@ class TestStairwayTrajectoryOverlayV220:
         assert not any(t.name in self._NAMES for t in fig.data)
         off = self._run("07_hsr_140km", RunningDirection.FORWARD, False)[1].figures_data["fig_blocking_stairway"]
         assert fig.to_plotly_json() == off.to_plotly_json()
+
+
+class TestKpiHeadwayOverlayV221:
+    """v2.2.1: optional KPI headway overlay on the blocking stairway (default off): the leader
+    trajectory and a phantom ideal follower, the leader's path shifted by normal_headway_s."""
+
+    _CACHE: dict = {}
+    _NAMES = ["Leader Train (Trajectory)", "Ideal Follower (Shifted by H_min)"]
+
+    @classmethod
+    def _run(cls, example, direction, **flags):
+        key = (example, direction, tuple(sorted(flags.items())))
+        if key not in cls._CACHE:
+            from headway.ui.simulation_runner import SimulationRunner
+
+            proj, _, _ = load_corrected_variant(example)
+            cls._CACHE[key] = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction, **flags)
+        return cls._CACHE[key]
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_kpi_headway_overlay(self, direction):
+        pkg, doc = self._run("07_hsr_140km", direction, show_kpi_headway_trajectories=True)
+        assert pkg.metadata["show_kpi_headway_trajectories"] is True
+        fig = doc.figures_data["fig_blocking_stairway"]
+        off = self._run("07_hsr_140km", direction, show_kpi_headway_trajectories=False)[1].figures_data[
+            "fig_blocking_stairway"
+        ]
+        # exactly two new traces, added last; the existing traces are untouched
+        assert len(fig.data) == len(off.data) + 2
+        assert [t.to_plotly_json() for t in fig.data[: len(off.data)]] == [t.to_plotly_json() for t in off.data]
+        leader, ideal = fig.data[-2], fig.data[-1]
+        assert [leader.name, ideal.name] == self._NAMES
+        assert "Follower Train (Trajectory)" not in [t.name for t in fig.data]  # the actual follower is not drawn
+
+        normal_hw = pkg.metadata["technical_headway_metrics"]["normal_headway_s"]
+        assert normal_hw == doc.executive_kpis.technical_headway_s  # the KPI Technical Minimum Headway
+        raw = pkg.trajectories["TRN_LEADER"].samples
+        assert len(leader.y) == len(ideal.y) == len(raw)
+        assert list(leader.y) == [round(float(smp.time_s), 3) for smp in raw]
+        assert list(ideal.x) == list(leader.x)
+        # ideal follower time = leader time + normal_headway_s, at every point
+        assert all(b == a + normal_hw for a, b in zip(leader.y, ideal.y))
+        assert all(b - a == pytest.approx(normal_hw, abs=1e-9) for a, b in zip(leader.y, ideal.y))
+
+        assert leader.mode == ideal.mode == "lines"
+        assert (leader.line.color, leader.line.dash) == ("#1F77B4", "solid")
+        assert (ideal.line.color, ideal.line.dash) == ("#D62728", "dash")
+        # stairway frame (route-relative from the run origin; REVERSE converted)
+        assert leader.x[0] == pytest.approx(0.0, abs=0.01) and leader.x[-1] == pytest.approx(140.0, abs=0.01)
+
+    @pytest.mark.parametrize("direction", [RunningDirection.FORWARD, RunningDirection.REVERSE], ids=["FORWARD", "REVERSE"])
+    def test_kpi_headway_overlay_off_by_default(self, direction):
+        from headway.ui.simulation_runner import SimulationRunner
+
+        pkg, doc = self._run("07_hsr_140km", direction, show_kpi_headway_trajectories=False)
+        assert pkg.metadata["show_kpi_headway_trajectories"] is False
+        fig = doc.figures_data["fig_blocking_stairway"]
+        names = [t.name for t in fig.data]
+        assert not any(n in names for n in self._NAMES)
+        assert [t.type for t in fig.data] == ["bar", "bar"]
+        # no keyword at all: off, identical figure
+        proj, _, _ = load_corrected_variant("07_hsr_140km")
+        pkg_d, doc_d = SimulationRunner.run_simulation_pipeline(proj, running_direction=direction)
+        assert pkg_d.metadata["show_kpi_headway_trajectories"] is False
+        assert doc_d.figures_data["fig_blocking_stairway"].to_plotly_json() == fig.to_plotly_json()
+
+    def test_kpi_overlay_uses_normal_headway_and_sits_on_top_of_all_overlays(self):
+        """04_tunnel_tvs FWD: the dispatch (140 s, TVS) differs from the normal headway (121 s);
+        the ideal follower uses the normal headway, and is drawn after the v2.2.0 lines and the
+        TVS/station overlay traces."""
+        flags = dict(
+            show_kpi_headway_trajectories=True,
+            show_stairway_trajectories=True,
+            show_tvs_stairway=True,
+            show_stations_stairway=True,
+        )
+        pkg, doc = self._run("04_tunnel_tvs", RunningDirection.FORWARD, **flags)
+        hw = pkg.metadata["technical_headway_metrics"]
+        assert hw["normal_headway_s"] == 121.0 and hw["effective_dispatch_headway_s"] == 140.0
+        fig = doc.figures_data["fig_blocking_stairway"]
+        names = [t.name for t in fig.data]
+        assert names[-2:] == self._NAMES
+        assert "Follower Train (Trajectory)" in names and any(n.startswith("TVS") for n in names[:-2])
+        leader, ideal = fig.data[-2], fig.data[-1]
+        assert {b - a for a, b in zip(leader.y, ideal.y)} == {121.0}
+        actual_follower = next(t for t in fig.data if t.name == "Follower Train (Trajectory)")
+        assert actual_follower.y[0] == 140.0 and ideal.y[0] == 121.0
+
+    def test_results_tab_stairway_matches_report_with_kpi_overlay(self):
+        from headway.reporting.charts_blocking import create_blocking_stairway_figure
+
+        pkg, doc = self._run("07_hsr_140km", RunningDirection.FORWARD, show_kpi_headway_trajectories=True)
+        primary_hw = next(iter(pkg.headway_results.values()))
+        ui = create_blocking_stairway_figure(
+            primary_hw,
+            metadata=pkg.metadata,
+            show_kpi_headway_trajectories=True,
+            normal_headway_s=pkg.metadata["technical_headway_metrics"]["normal_headway_s"],
+            kpi_leader_traj=pkg.trajectories["TRN_LEADER"],
+        )
+        assert ui.to_plotly_json() == doc.figures_data["fig_blocking_stairway"].to_plotly_json()
+
+    def test_kpi_overlay_without_leader_trajectory_is_skipped(self):
+        import copy
+
+        pkg, _ = self._run("07_hsr_140km", RunningDirection.FORWARD, show_kpi_headway_trajectories=True)
+        synthetic = copy.copy(pkg)
+        synthetic.trajectories = {}
+        primary_hw = next(iter(pkg.headway_results.values()))
+        figures: dict = {}
+        sec = ReportAssembler._build_section_blocking_stairway(synthetic, primary_hw, RunningDirection.FORWARD, figures)
+        assert sec.is_applicable
+        off = self._run("07_hsr_140km", RunningDirection.FORWARD, show_kpi_headway_trajectories=False)[1]
+        assert figures["fig_blocking_stairway"].to_plotly_json() == off.figures_data["fig_blocking_stairway"].to_plotly_json()

@@ -34,6 +34,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.1] — 2026-12-01
+
+KPI headway trajectory overlay on the blocking-time stairway. Minor release (visual chart enhancement only). It compares the actual trains with the theoretical block capacity, the Technical Minimum Headway shown in the KPI.
+
+### Added
+- **Simulation input checkbox** "Show KPI Headway Trajectory Overlay" (`ui/tab_simulation.py`). It is **off by default** and is passed to `SimulationRunner.run_simulation_pipeline(show_kpi_headway_trajectories=...)`, which stores it in `package.metadata["show_kpi_headway_trajectories"]`.
+- **`create_blocking_stairway_figure(..., show_kpi_headway_trajectories=False, normal_headway_s=None, kpi_leader_traj=None)`** (`reporting/charts_blocking.py`). When the flag is on, it adds exactly two lines **last**, on top of the bars, the v2.2.0 lines and the TVS/station overlay traces:
+  - "Leader Train (Trajectory)": the leader front (km) vs `time_s`, solid #1F77B4.
+  - "Ideal Follower (Shifted by H_min)": the leader front (km) vs `time_s + normal_headway_s`, dashed #D62728.
+  - The actual follower is not drawn by this overlay.
+  - X uses the stairway's route-relative frame (the v2.2.0 helper; REVERSE fronts are converted with `L − front`).
+- **Report Section "Relative Blocking-Time Stairway"** and the Results-tab stairway pass the flag, `metadata["technical_headway_metrics"]["normal_headway_s"]` (= the KPI Technical Minimum Headway = `primary_hw.headway_s`) and the leader trajectory.
+
+### Changed
+- `export_static` (matplotlib fallback) honours `meta["mpl_linestyle"]` on scatter and line traces, so the ideal follower stays dashed in the static PNG.
+
+### Notes
+- The ideal follower uses the **normal** headway, not the effective dispatch headway. On 04_tunnel_tvs FWD it is 121 s, while the actual follower is dispatched at 140 s (TVS).
+- If the flag is on but there is no leader trajectory, the overlay is skipped (same behaviour as the v2.2.0 overlay).
+- If both the v2.2.0 and v2.2.1 overlays are on, the leader is drawn by each, so the legend shows "Leader Train (Trajectory)" twice (#1B365D and #1F77B4).
+- With the flag off, the stairway is unchanged: byte-identical to `tests/fixtures/v1142_chart_hashes.json`.
+- No physics engine or simulation data changes.
+- Tests: `TestKpiHeadwayOverlayV221`, 7 tests:
+  - `test_kpi_headway_overlay` [FWD, REV] and `test_kpi_headway_overlay_off_by_default` [FWD, REV];
+  - normal vs dispatch headway with all overlays on (04);
+  - the Results tab matching the report;
+  - the graceful skip.
+  - The UI wiring test also covers the new checkbox.
+
+---
+
 ## [2.2.0] — 2026-11-28
 
 Optional train trajectories on the blocking-time stairway. Minor release (visual chart enhancement only). The leader and follower time-space lines can be drawn over the blocking stairs, in the style of OpenTrack.

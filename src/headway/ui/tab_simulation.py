@@ -106,6 +106,10 @@ def create_simulation_tab() -> Dict[str, Any]:
             components["show_stairway_trajectories"] = gr.Checkbox(
                 label="Overlay Train Trajectories on Stairway Chart", value=False
             )
+            # v2.2.1: leader vs ideal follower (leader shifted by H_min) on the stairway (default off).
+            components["show_kpi_headway_trajectories"] = gr.Checkbox(
+                label="Show KPI Headway Trajectory Overlay", value=False
+            )
 
         # Action Buttons Row
         with gr.Row():
@@ -221,6 +225,7 @@ def create_simulation_tab() -> Dict[str, Any]:
         show_stations_speed: bool = False,
         hide_profile_outside_stations: bool = False,
         show_stairway_trajectories: bool = False,
+        show_kpi_headway_trajectories: bool = False,
     ) -> Tuple[float, str, str, str]:
         if not session_state.current_project:
             err = create_error_html({
@@ -257,6 +262,7 @@ def create_simulation_tab() -> Dict[str, Any]:
                 show_stations_speed=show_stations_speed,
                 hide_profile_outside_stations=bool(hide_profile_outside_stations),
                 show_stairway_trajectories=bool(show_stairway_trajectories),
+                show_kpi_headway_trajectories=bool(show_kpi_headway_trajectories),
             )
 
             # Store in session state
@@ -310,6 +316,7 @@ def create_simulation_tab() -> Dict[str, Any]:
             components["show_stations_speed"],
             components["hide_profile_outside_stations"],
             components["show_stairway_trajectories"],
+            components["show_kpi_headway_trajectories"],
         ],
         outputs=[
             components["sim_progress_bar"],
