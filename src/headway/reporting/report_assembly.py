@@ -1278,6 +1278,14 @@ class ReportAssembler:
                 trajs = package.trajectories or {}
                 leader_traj = trajs.get("TRN_LEADER")
                 follower_traj = trajs.get("TRN_FOLLOWER")
+            # v2.2.1: optional KPI headway overlay (checkbox, default off): the leader trajectory
+            # and a phantom ideal follower shifted by the normal headway (Technical Minimum
+            # Headway, the KPI value; equals primary_hw.headway_s by construction).
+            show_kpi = bool(meta.get("show_kpi_headway_trajectories"))
+            kpi_normal_hw = (meta.get("technical_headway_metrics") or {}).get("normal_headway_s")
+            if kpi_normal_hw is None:
+                kpi_normal_hw = primary_hw.headway_s
+            kpi_leader_traj = (package.trajectories or {}).get("TRN_LEADER") if show_kpi else None
             figures_data[fig_key] = create_blocking_stairway_figure(
                 primary_hw,
                 metadata=package.metadata,
@@ -1286,6 +1294,9 @@ class ReportAssembler:
                 follower_label_id=follower_lbl,
                 leader_traj=leader_traj,
                 follower_traj=follower_traj,
+                show_kpi_headway_trajectories=show_kpi,
+                normal_headway_s=float(kpi_normal_hw),
+                kpi_leader_traj=kpi_leader_traj,
             )
 
         return ReportSection(

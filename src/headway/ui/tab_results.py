@@ -239,13 +239,22 @@ def create_results_tab() -> Dict[str, Any]:
 
         primary_hw = next(iter(pkg.headway_results.values()), None)
         # v2.2.0: same optional trajectory overlay as the report stairway.
-        _trajs = (pkg.trajectories or {}) if (pkg.metadata or {}).get("show_stairway_trajectories") else {}
+        _meta = pkg.metadata or {}
+        _trajs = (pkg.trajectories or {}) if _meta.get("show_stairway_trajectories") else {}
+        # v2.2.1: same optional KPI headway overlay as the report stairway.
+        _show_kpi = bool(_meta.get("show_kpi_headway_trajectories"))
+        _kpi_hw = (_meta.get("technical_headway_metrics") or {}).get("normal_headway_s")
+        if _kpi_hw is None and primary_hw is not None:
+            _kpi_hw = primary_hw.headway_s
         fig_stair = (
             create_blocking_stairway_figure(
                 primary_hw,
                 metadata=pkg.metadata,
                 leader_traj=_trajs.get("TRN_LEADER"),
                 follower_traj=_trajs.get("TRN_FOLLOWER"),
+                show_kpi_headway_trajectories=_show_kpi,
+                normal_headway_s=_kpi_hw,
+                kpi_leader_traj=(pkg.trajectories or {}).get("TRN_LEADER") if _show_kpi else None,
             )
             if primary_hw
             else empty_fig

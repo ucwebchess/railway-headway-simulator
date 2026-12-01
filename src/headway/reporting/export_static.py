@@ -122,6 +122,9 @@ class StaticFigureExporter:
                     # it keep the matplotlib colour cycle (existing static charts unchanged).
                     s_hint = trace.meta if isinstance(getattr(trace, "meta", None), dict) else {}
                     s_color = {"color": s_hint["mpl_color"]} if s_hint.get("mpl_color") else {}
+                    # v2.2.1: opt-in line style hint (trace.meta["mpl_linestyle"], e.g. "--").
+                    if s_hint.get("mpl_linestyle"):
+                        s_color["linestyle"] = s_hint["mpl_linestyle"]
                     if "lines" in mode and "markers" in mode:
                         ax.plot(x_data, y_data, marker="o", label=name, **s_color)
                     elif "markers" in mode:

@@ -27,6 +27,10 @@ from headway.reporting.chart_overlays import TVS_FILL, add_tvs_overlay, add_stat
 from headway.reporting.visualization_adapters import VisualizationAdapter
 from headway.simulation.trajectory import TrainTrajectory
 
+# v2.2.1: KPI headway overlay colours (leader solid blue, ideal follower dashed red).
+KPI_LEADER_COLOR = "#1F77B4"
+KPI_IDEAL_FOLLOWER_COLOR = "#D62728"
+
 
 def _trajectory_route_xy(
     traj: Optional[TrainTrajectory], route_length_m: Optional[float] = None
@@ -60,6 +64,9 @@ def create_blocking_stairway_figure(
     metadata: Optional[Dict[str, Any]] = None,
     leader_traj: Optional[TrainTrajectory] = None,
     follower_traj: Optional[TrainTrajectory] = None,
+    show_kpi_headway_trajectories: bool = False,
+    normal_headway_s: Optional[float] = None,
+    kpi_leader_traj: Optional[TrainTrajectory] = None,
 ) -> go.Figure:
     """P13-BTS-001 to 007 & Task 1: Generate UIC 406 continuous blocking stairway along physical distance (km) with inverted time axis.
 
@@ -68,6 +75,14 @@ def create_blocking_stairway_figure(
     stairs ("Leader Train (Trajectory)" dark blue, "Follower Train (Trajectory)" dark red), one
     point per trajectory sample, at the simulated times. With both ``None`` (default) the figure
     is unchanged.
+
+    v2.2.1: optional KPI headway overlay. When ``show_kpi_headway_trajectories`` is set, exactly two
+    lines are added last (on top of everything, including the TVS/station overlays): the leader
+    front ("Leader Train (Trajectory)", solid #1F77B4) and a phantom ideal follower, the leader's
+    path shifted by ``normal_headway_s`` (Technical Minimum Headway), ("Ideal Follower (Shifted by
+    H_min)", dashed #D62728). The actual follower is not drawn by this overlay. Without
+    ``normal_headway_s`` the normal headway of ``headway_result`` (the same KPI value) is used;
+    without leader samples the overlay is skipped.
 
     DEF-17 / v1.10.2: Trace legend labels must reflect the actual service pattern or train
     identity. Labels resolve in the order: explicit label argument -> headway result service
@@ -364,7 +379,31 @@ def create_blocking_stairway_figure(
         font=dict(size=12, color=ChartColors.PRIMARY_NAVY),
     )
 
-    return apply_chart_overlays(fig, metadata, "stairway")
+    fig = apply_chart_overlays(fig, metadata, "stairway")
+
+    # v2.2.1: KPI headway overlay, added last so it sits on top of everything else.
+    if show_kpi_headway_trajectories:
+        kpi_xy = _trajectory_route_xy(kpi_leader_traj, route_len_m)
+        if kpi_xy is not None:
+            h_min = float(normal_headway_s) if normal_headway_s is not None else float(shift_s)
+            kpi_x, leader_y = kpi_xy
+            ideal_y = [y + h_min for y in leader_y]
+            for name, ys, color, dash in (
+                ("Leader Train (Trajectory)", leader_y, KPI_LEADER_COLOR, "solid"),
+                ("Ideal Follower (Shifted by H_min)", ideal_y, KPI_IDEAL_FOLLOWER_COLOR, "dash"),
+            ):
+                fig.add_trace(
+                    go.Scatter(
+                        name=name,
+                        x=kpi_x,
+                        y=ys,
+                        mode="lines",
+                        line=dict(color=color, width=2.0, dash=dash),
+                        meta={"mpl_color": color, "mpl_linestyle": "--" if dash == "dash" else "-"},
+                        hovertemplate=f"<b>{name}</b><br>Front: %{{x:.3f}} km<br>Time: %{{y:.1f}} s<extra></extra>",
+                    )
+                )
+    return fig
 
 
 def create_seven_component_figure(

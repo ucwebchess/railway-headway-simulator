@@ -327,6 +327,7 @@ class SimulationRunner:
         show_stations_speed: bool = False,
         hide_profile_outside_stations: bool = False,
         show_stairway_trajectories: bool = False,
+        show_kpi_headway_trajectories: bool = False,
 
     ) -> Tuple[SimulationResultPackage, ReportDocument]:
         """Executes microscopic railway simulation and assembles the result package."""
@@ -1677,6 +1678,9 @@ class SimulationRunner:
                 # v2.2.0: overlay the leader/follower time-space trajectories on the blocking
                 # stairway (visual only; default off keeps the stairway unchanged).
                 "show_stairway_trajectories": bool(show_stairway_trajectories),
+                # v2.2.1: KPI headway overlay (leader + ideal follower shifted by the normal
+                # headway) on the blocking stairway (visual only; default off).
+                "show_kpi_headway_trajectories": bool(show_kpi_headway_trajectories),
                 "chart_overlays": {"show_tvs_stairway": bool(show_tvs_stairway), "show_stations_stairway": bool(show_stations_stairway), "show_tvs_speed": bool(show_tvs_speed), "show_stations_speed": bool(show_stations_speed)},
                 "platform_records": platform_records,
                 "provenance_records": provenance_records,

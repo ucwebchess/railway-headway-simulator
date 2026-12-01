@@ -158,6 +158,10 @@ def test_ui_checkboxes_default_off_and_wired():
     # v2.2.0: the stairway trajectory-overlay checkbox follows (default off).
     assert components["show_stairway_trajectories"].value is False
     assert components["show_stairway_trajectories"].label == "Overlay Train Trajectories on Stairway Chart"
-    assert run["inputs"][-6:] == [
-        components[k]._id for k in keys + ["hide_profile_outside_stations", "show_stairway_trajectories"]
+    # v2.2.1: the KPI headway trajectory-overlay checkbox follows (default off).
+    assert components["show_kpi_headway_trajectories"].value is False
+    assert components["show_kpi_headway_trajectories"].label == "Show KPI Headway Trajectory Overlay"
+    assert run["inputs"][-7:] == [
+        components[k]._id
+        for k in keys + ["hide_profile_outside_stations", "show_stairway_trajectories", "show_kpi_headway_trajectories"]
     ]
